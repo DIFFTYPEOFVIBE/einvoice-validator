@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ page_title }}</title>
+  <meta name="description" content="{{ meta_description }}" />
+  <link rel="canonical" href="{{ canonical_url }}" />
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 1040px; margin: 2rem auto; padding: 0 1rem; color: #111827; line-height: 1.55; }
+    .standards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin: 1.5rem 0; }
+    .card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 1rem; text-decoration: none; color: inherit; background: #f9fafb; }
+    .card:hover { border-color: #111827; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1.25rem; font-size: 0.92rem; }
+    th, td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
+    th { background: #f3f4f6; font-weight: 600; }
+    .pill { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+    .err { background: #fee2e2; color: #991b1b; }
+    .warn { background: #fef3c7; color: #92400e; }
+    .fix { background: #d1fae5; color: #065f46; }
+    .muted { color: #6b7280; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <nav class="muted">
+    <a href="/errors">All Standards</a>
+    {% if active_standard %} / <span>{{ active_standard.display_name }}</span>{% endif %}
+  </nav>
+
+  <h1>{{ h1 }}</h1>
+  <p>{{ meta_description }}</p>
+
+  <section class="standards" aria-label="E-invoicing standards">
+    <a class="card" href="/errors">
+      <strong>All Standards</strong>
+      <div class="muted">{{ total_rules }} active rules</div>
+    </a>
+    {% for st in standards %}
+      <a class="card" href="/errors/{{ st.slug }}">
+        <strong>{{ st.display_name }}</strong>
+        <div class="muted">{{ st.rule_count }} active rules · {{ st.syntax_family }}</div>
+      </a>
+    {% endfor %}
+  </section>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Code</th>
+        <th>Standard</th>
+        <th>BT</th>
+        <th>Severity</th>
+        <th>Auto-Fix</th>
+        <th>Summary &amp; Guide</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rules %}
+        <tr>
+          <td><code>{{ row.code }}</code></td>
+          <td><a href="/errors/{{ row.standard_slug }}">{{ row.standard_name }}</a></td>
+          <td><code>{{ row.bt_reference or '—' }}</code></td>
+          <td><span class="pill {{ 'err' if row.severity == 'error' else 'warn' }}">{{ row.severity }}</span></td>
+          <td>
+            {% if row.auto_fixable %}
+              <span class="pill fix">Yes</span>
+            {% else %}
+              <span class="muted">Manual</span>
+            {% endif %}
+          </td>
+          <td>
+            {{ row.summary }}
+            {% if row.url_path %}
+              <div><a href="{{ row.url_path }}">Open fix guide &amp; live checker →</a></div>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>
+

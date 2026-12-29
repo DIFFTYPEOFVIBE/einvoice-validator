@@ -1,0 +1,152 @@
+name: Ruleset Drift Check
+
+on:
+  pull_request:
+    paths:
+      - config/rulesets/**
+      - .github/actionlint.yaml
+      - .github/workflows/ruleset-drift.yml
+      - .github/workflows/deploy-production.yml
+      - scripts/export_main_rulesets.sh
+      - scripts/check_main_rulesets.sh
+      - scripts/check_ruleset_baselines_normalized.sh
+      - scripts/test_ruleset_slug.sh
+      - scripts/test_ruleset_normalize.sh
+      - scripts/test_ruleset_slug_collision.sh
+      - scripts/test_workflow_guard.py
+      - scripts/workflow_guard_lib.py
+      - scripts/lib/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ruleset-drift-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-main-rulesets:
+    name: Verify main branch rulesets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run ruleset unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tests=(
+            "scripts/test_ruleset_slug.sh"
+            "scripts/test_ruleset_normalize.sh"
+            "scripts/test_ruleset_slug_collision.sh"
+          )
+
+          for test_script in "${tests[@]}"; do
+            echo "Running ${test_script}..."
+            "./${test_script}"
+          done
+
+          echo "Running Python workflow guard unit tests..."
+          python3 -m unittest scripts/test_workflow_guard.py -v
+
+      - name: Verify normalized ruleset baselines
+        shell: bash
+        env:
+          RULESETS_DIR: config/rulesets
+        run: ./scripts/check_ruleset_baselines_normalized.sh
+
+      - name: Run actionlint on GitHub Actions workflows
+        shell: bash
+        env:
+          STRICT_SHELLCHECK: "1"
+        run: |
+          set -euo pipefail
+
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            msg="shellcheck not found in PATH; actionlint will skip shell script linting."
+            if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ] && [ "${STRICT_SHELLCHECK:-1}" != "0" ]; then
+              echo "::error::${msg} Install shellcheck on self-hosted runners or set STRICT_SHELLCHECK=0 to allow." >&2
+              exit 1
+            fi
+            echo "::warning::${msg}" >&2
+          fi
+
+          SHELLCHECK_VERSION="v0.10.0"
+          ACTIONLINT_VERSION="1.7.7"
+
+          case "$(uname -m)" in
+            x86_64|amd64)
+              ACTIONLINT_ARCH="linux_amd64"
+              ACTIONLINT_SHA256="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+              SHELLCHECK_ARCH="linux_amd64"
+              SHELLCHECK_SHA256="6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87"
+              SHELLCHECK_FILE_ARCH="x86_64"
+              ;;
+            aarch64|arm64)
+              ACTIONLINT_ARCH="linux_arm64"
+              ACTIONLINT_SHA256="401942f9c24ed71e4fe71b76c7d638f66d8633575c4016efd2977ce7c28317d0"
+              SHELLCHECK_ARCH="linux_arm64"
+              SHELLCHECK_SHA256="324a7e89de8fa2aed0d0c28f3dab59cf84c6d74264022c00c22af665ed1a09bb"
+              SHELLCHECK_FILE_ARCH="aarch64"
+              ;;
+            *)
+              echo "ERROR: Unsupported runner architecture: $(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            SHELLCHECK_ARCHIVE="shellcheck-${SHELLCHECK_VERSION}.linux.${SHELLCHECK_FILE_ARCH}.tar.xz"
+            SHELLCHECK_URL="https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${SHELLCHECK_ARCHIVE}"
+            curl -fsSL -o "${TMP_DIR}/${SHELLCHECK_ARCHIVE}" "${SHELLCHECK_URL}"
+            printf '%s  %s\n' "${SHELLCHECK_SHA256}" "${TMP_DIR}/${SHELLCHECK_ARCHIVE}" | sha256sum --check --status
+            tar -xJf "${TMP_DIR}/${SHELLCHECK_ARCHIVE}" -C "${TMP_DIR}" --strip-components=1 "shellcheck-${SHELLCHECK_VERSION}/shellcheck"
+            export PATH="${TMP_DIR}:${PATH}"
+          fi
+
+          ACTIONLINT_ARCHIVE="actionlint_${ACTIONLINT_VERSION}_${ACTIONLINT_ARCH}.tar.gz"
+          ACTIONLINT_URL="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ACTIONLINT_ARCHIVE}"
+
+          curl -fsSL -o "${TMP_DIR}/${ACTIONLINT_ARCHIVE}" "${ACTIONLINT_URL}"
+          printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${TMP_DIR}/${ACTIONLINT_ARCHIVE}" | sha256sum --check --status
+
+          tar -xzf "${TMP_DIR}/${ACTIONLINT_ARCHIVE}" -C "${TMP_DIR}" actionlint
+          "${TMP_DIR}/actionlint" -config-file .github/actionlint.yaml -color
+
+      - name: Verify all active main branch rulesets match config/rulesets/*.json
+        id: ruleset_drift_check
+        env:
+          GH_TOKEN: ${{ secrets.RULESET_AUDIT_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+          RULESETS_DIR: config/rulesets
+        run: |
+          chmod +x scripts/check_main_rulesets.sh
+          ./scripts/check_main_rulesets.sh
+
+      - name: Write PR ruleset summary
+        if: always()
+        env:
+          OUTCOME: ${{ steps.ruleset_drift_check.outcome || 'skipped' }}
+          VERIFIED_COUNT: ${{ steps.ruleset_drift_check.outputs.verified_count || '0' }}
+          VERIFIED_SLUGS: ${{ steps.ruleset_drift_check.outputs.verified_slugs || '' }}
+          DRIFTED_SLUGS: ${{ steps.ruleset_drift_check.outputs.drifted_slugs || '' }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## PR Ruleset Drift Check"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Outcome** | \`${OUTCOME}\` |"
+            echo "| **Matched Active Rulesets** | \`${VERIFIED_COUNT}\` |"
+            echo "| **Matched Slugs** | \`${VERIFIED_SLUGS:-none}\` |"
+            if [ -n "$DRIFTED_SLUGS" ]; then
+              echo "| **Drifted / Missing / Orphaned** | \`${DRIFTED_SLUGS}\` |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

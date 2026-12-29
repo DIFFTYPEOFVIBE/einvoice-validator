@@ -1,0 +1,827 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_integration_tests:
+        description: "Run gated Postgres integration tests for /v1/billing/claim-key"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/einvoice_ci"
+  REDIS_URL: "redis://127.0.0.1:6379/0"
+  STRIPE_SECRET_KEY: "sk_test_ci_placeholder"
+  STRIPE_WEBHOOK_SECRET: "whsec_ci_placeholder"
+  API_KEY_PEPPER: "ci-ephemeral-pepper"
+  API_KEY_PEPPERS: "v2:ci-test-pepper-v2,v1:ci-test-pepper-v1"
+  API_KEY_PEPPER_ACTIVE_VERSION: "v2"
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate repository ruleset JSON
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          paths = sorted(Path("config/rulesets").glob("*.json"))
+          if Path("config/ruleset-main.json").is_file():
+              paths.append(Path("config/ruleset-main.json"))
+          assert paths, "No ruleset JSON files found in config/ or config/rulesets/"
+
+          for path in paths:
+              data = json.loads(path.read_text(encoding="utf-8"))
+              assert data.get("target") == "branch", f"{path}: ruleset target must be 'branch'"
+              assert data.get("enforcement") == "active", f"{path}: ruleset enforcement must be 'active'"
+
+              includes = data.get("conditions", {}).get("ref_name", {}).get("include", [])
+              assert "refs/heads/main" in includes, f"{path}: ruleset must target refs/heads/main"
+
+              rules = data.get("rules", [])
+              status_rule = next(
+                  (r for r in rules if r.get("type") == "required_status_checks"),
+                  None,
+              )
+              assert status_rule is not None, f"{path}: missing required_status_checks rule"
+
+              params = status_rule.get("parameters", {})
+              assert params.get("strict_required_status_checks_policy") is True, (
+                  f"{path}: strict_required_status_checks_policy must be true"
+              )
+
+              contexts = {
+                  entry.get("context")
+                  for entry in params.get("required_status_checks", [])
+                  if isinstance(entry, dict)
+              }
+              expected = {"unit-tests", "integration-tests"}
+              missing = sorted(expected - contexts)
+              assert not missing, f"{path}: missing required status check contexts: {missing}"
+
+              print(f"Validated {path} with contexts: {sorted(contexts)}")
+          PY
+
+      - name: Validate ruleset workflows and required paths
+        shell: bash
+        run: python3 scripts/workflow_guard_lib.py
+
+      - name: Run ruleset unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          tests=(
+            "scripts/test_ruleset_slug.sh"
+            "scripts/test_ruleset_normalize.sh"
+            "scripts/test_ruleset_slug_collision.sh"
+          )
+
+          for test_script in "${tests[@]}"; do
+            echo "Running ${test_script}..."
+            "./${test_script}"
+          done
+
+          echo "Running Python workflow guard unit tests..."
+          python3 -m unittest scripts/test_workflow_guard.py -v
+
+      - name: Verify normalized ruleset baselines
+        shell: bash
+        env:
+          RULESETS_DIR: config/rulesets
+        run: ./scripts/check_ruleset_baselines_normalized.sh
+
+      - name: Run actionlint on GitHub Actions workflows
+        shell: bash
+        env:
+          STRICT_SHELLCHECK: "1"
+        run: |
+          set -euo pipefail
+
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            msg="shellcheck not found in PATH; actionlint will skip shell script linting."
+            if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ] && [ "${STRICT_SHELLCHECK:-1}" != "0" ]; then
+              echo "::error::${msg} Install shellcheck on self-hosted runners or set STRICT_SHELLCHECK=0 to allow." >&2
+              exit 1
+            fi
+            echo "::warning::${msg}" >&2
+          fi
+
+          SHELLCHECK_VERSION="v0.10.0"
+          ACTIONLINT_VERSION="1.7.7"
+
+          case "$(uname -m)" in
+            x86_64|amd64)
+              ACTIONLINT_ARCH="linux_amd64"
+              ACTIONLINT_SHA256="023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757"
+              SHELLCHECK_ARCH="linux_amd64"
+              SHELLCHECK_SHA256="6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87"
+              SHELLCHECK_FILE_ARCH="x86_64"
+              ;;
+            aarch64|arm64)
+              ACTIONLINT_ARCH="linux_arm64"
+              ACTIONLINT_SHA256="401942f9c24ed71e4fe71b76c7d638f66d8633575c4016efd2977ce7c28317d0"
+              SHELLCHECK_ARCH="linux_arm64"
+              SHELLCHECK_SHA256="324a7e89de8fa2aed0d0c28f3dab59cf84c6d74264022c00c22af665ed1a09bb"
+              SHELLCHECK_FILE_ARCH="aarch64"
+              ;;
+            *)
+              echo "ERROR: Unsupported runner architecture: $(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            SHELLCHECK_ARCHIVE="shellcheck-${SHELLCHECK_VERSION}.linux.${SHELLCHECK_FILE_ARCH}.tar.xz"
+            SHELLCHECK_URL="https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${SHELLCHECK_ARCHIVE}"
+            curl -fsSL -o "${TMP_DIR}/${SHELLCHECK_ARCHIVE}" "${SHELLCHECK_URL}"
+            printf '%s  %s\n' "${SHELLCHECK_SHA256}" "${TMP_DIR}/${SHELLCHECK_ARCHIVE}" | sha256sum --check --status
+            tar -xJf "${TMP_DIR}/${SHELLCHECK_ARCHIVE}" -C "${TMP_DIR}" --strip-components=1 "shellcheck-${SHELLCHECK_VERSION}/shellcheck"
+            export PATH="${TMP_DIR}:${PATH}"
+          fi
+
+          ACTIONLINT_ARCHIVE="actionlint_${ACTIONLINT_VERSION}_${ACTIONLINT_ARCH}.tar.gz"
+          ACTIONLINT_URL="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ACTIONLINT_ARCHIVE}"
+
+          curl -fsSL -o "${TMP_DIR}/${ACTIONLINT_ARCHIVE}" "${ACTIONLINT_URL}"
+          printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${TMP_DIR}/${ACTIONLINT_ARCHIVE}" | sha256sum --check --status
+
+          tar -xzf "${TMP_DIR}/${ACTIONLINT_ARCHIVE}" -C "${TMP_DIR}" actionlint
+          "${TMP_DIR}/actionlint" -config-file .github/actionlint.yaml -color
+
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install pytest httpx bandit
+
+      - name: Static XML parser security audit
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import sys
+
+          validator = Path("app/validator.py")
+          if not validator.exists():
+              print("ERROR: app/validator.py missing", file=sys.stderr)
+              sys.exit(1)
+
+          src = validator.read_text(encoding="utf-8")
+          required_guards = [
+              "resolve_entities=False",
+              "no_network=True",
+              "recover=False",
+          ]
+          missing = [g for g in required_guards if g not in src]
+          if missing:
+              print(f"ERROR: Missing XML hardening flags in app/validator.py: {missing}", file=sys.stderr)
+              sys.exit(1)
+
+          forbidden = ["load_dtd=True", "resolve_entities=True", "XMLPullParser"]
+          found = [f for f in forbidden if f in src]
+          if found:
+              print(f"ERROR: Forbidden unsafe XML patterns found: {found}", file=sys.stderr)
+              sys.exit(1)
+
+          print("OK: app/validator.py passes XML hardening checks.")
+          PY
+          bandit -r app -ll -ii --skip B104
+
+      - name: Run XXE & entity-expansion regression check
+        run: |
+          python - <<'PY'
+          import pytest
+
+          xxe_payload = """<?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE foo [
+            <!ENTITY xxe SYSTEM "file:///etc/passwd">
+          ]>
+          <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+                   xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+            <cbc:ID>&xxe;</cbc:ID>
+          </Invoice>"""
+
+          def run_check():
+              from app.validator import validate_and_fix_invoice_xml
+              with pytest.raises(Exception):
+                  validate_and_fix_invoice_xml(xxe_payload, auto_fix=False)
+
+          run_check()
+          print("OK: XXE payload rejected.")
+          PY
+
+      - name: Verify pytest test discovery & markers
+        run: |
+          set -euo pipefail
+          pytest --collect-only -q -m "not integration" | grep -q "test_claim_key.py"
+          pytest --collect-only -q -m integration | grep -q "test_claim_key_integration.py"
+          # Guard against any un-marked integration test files
+          unmarked=$(pytest --collect-only -q tests/*integration*.py -m "not integration" 2>/dev/null | grep -c "::test_" || true)
+          if [ "$unmarked" -ne 0 ]; then
+            echo "ERROR: Found $unmarked integration test(s) missing @pytest.mark.integration"
+            exit 1
+          fi
+
+      - name: Run API key pepper rotation & revocation tests
+        env:
+          API_KEY_PEPPERS: "v2:ci-test-pepper-v2,v1:ci-test-pepper-v1"
+          API_KEY_PEPPER_ACTIVE_VERSION: "v2"
+          DATABASE_URL: "postgresql://ci:ci@127.0.0.1:5432/ci_test"
+        run: |
+          pytest tests/test_rotate_api_keys_v2.py tests/test_pepper_rotation.py -v --junitxml=artifacts/rotation-tests.xml
+
+      - name: Upload rotation test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rotation-test-results
+          path: artifacts/rotation-tests.xml
+          if-no-files-found: ignore
+
+      - name: Run pytest unit suite
+        run: pytest -v -m "not integration"
+
+  integration-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: unit-tests
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci_integration
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install pytest
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Apply database migrations
+        env:
+          PGPASSWORD: ci
+          DATABASE_URL: "postgresql://ci:ci@127.0.0.1:5432/ci_integration"
+        run: |
+          for migration in \
+            schema/03_pepper_rotation.sql \
+            schema/04_webhook_idempotency.sql; do
+            echo "Applying $migration..."
+            psql -h 127.0.0.1 -p 5432 -U ci -d ci_integration -v ON_ERROR_STOP=1 -f "$migration"
+          done
+
+      - name: Verify schema objects (indexes, constraints & columns)
+        env:
+          PGPASSWORD: ci
+        run: |
+          psql -h 127.0.0.1 -p 5432 -U ci -d ci_integration -v ON_ERROR_STOP=1 -f scripts/verify_schema.sql
+
+      - name: Run Postgres rotation integration test
+        env:
+          TEST_DATABASE_URL: "postgresql://ci:ci@127.0.0.1:5432/ci_integration"
+          API_KEY_PEPPERS: "v2:ci-integration-pepper-v2,v1:ci-integration-pepper-v1"
+          API_KEY_PEPPER_ACTIVE_VERSION: "v2"
+        run: |
+          pytest tests/test_rotate_api_keys_v2_integration.py -v --junitxml=artifacts/rotation-integration-tests.xml
+
+      - name: Upload integration test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rotation-integration-test-results
+          path: artifacts/rotation-integration-tests.xml
+          if-no-files-found: ignore
+
+  deploy-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: integration-tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: staging
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Install Railway CLI
+        if: ${{ vars.STAGING_DEPLOY_TARGET == 'railway' }}
+        run: |
+          npm install -g @railway/cli
+
+      - name: Install Fly CLI
+        if: ${{ vars.STAGING_DEPLOY_TARGET == 'fly' }}
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Run staging migrations, schema checks & deploy
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          DEPLOY_TARGET: ${{ vars.STAGING_DEPLOY_TARGET || 'none' }}
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          chmod +x scripts/deploy_staging.sh
+          ./scripts/deploy_staging.sh
+
+      - name: Smoke check staging /health and /v1/validate
+        id: staging_smoke
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL }}
+          STAGING_API_KEY: ${{ secrets.STAGING_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${STAGING_URL:-}" ]; then
+            echo "STAGING_URL not set; skipping HTTP smoke check."
+            exit 0
+          fi
+
+          BASE_URL="${STAGING_URL%/}"
+          REQ_ID="ci-smoke-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+
+          assert_request_id_header() {
+            local headers_file="$1"
+            local expected_id="$2"
+            local context="$3"
+            local actual_id
+
+            actual_id=$(
+              awk 'BEGIN{IGNORECASE=1} /^x-request-id:/ {
+                sub(/^[^:]*:[[:space:]]*/, "");
+                gsub(/\r$/, "");
+                print;
+                exit
+              }' "$headers_file"
+            )
+
+            if [ -z "$actual_id" ]; then
+              echo "Missing X-Request-ID response header on ${context}" >&2
+              cat "$headers_file" >&2 || true
+              exit 1
+            fi
+
+            if [ "$actual_id" != "$expected_id" ]; then
+              echo "X-Request-ID mismatch on ${context}: expected '${expected_id}', got '${actual_id}'" >&2
+              cat "$headers_file" >&2 || true
+              exit 1
+            fi
+          }
+
+          assert_noindex_header() {
+            local path="$1"
+            local method="${2:-GET}"
+            local headers_file
+            headers_file="$(mktemp)"
+
+            curl -sS -o /dev/null -D "$headers_file" \
+              -X "$method" \
+              -H "X-Request-ID: ${REQ_ID}-robots" \
+              --max-time 10 \
+              "${BASE_URL}${path}" >/dev/null
+
+            if ! grep -qiE '^x-robots-tag:.*noindex' "$headers_file"; then
+              echo "Missing or invalid X-Robots-Tag noindex header on ${method} ${path}" >&2
+              cat "$headers_file" >&2 || true
+              rm -f "$headers_file"
+              exit 1
+            fi
+            assert_request_id_header "$headers_file" "${REQ_ID}-robots" "${method} ${path}"
+            rm -f "$headers_file"
+            echo "Verified X-Robots-Tag noindex and X-Request-ID on ${method} ${path}."
+          }
+
+          send_webhook_probe() {
+            local label="$1"
+            local req_id="$2"
+            local payload="$3"
+            local sig_header="${4:-}"
+            local allowed_codes="$5"
+            local body_file headers_file code
+
+            body_file="$(mktemp)"
+            headers_file="$(mktemp)"
+
+            if [ -n "$sig_header" ]; then
+              code=$(curl -sS -o "$body_file" -D "$headers_file" -w "%{http_code}" \
+                -X POST \
+                -H "Content-Type: application/json" \
+                -H "$sig_header" \
+                -H "X-Request-ID: ${req_id}" \
+                --max-time 15 \
+                --data "$payload" \
+                "${BASE_URL}/webhooks/stripe")
+            else
+              code=$(curl -sS -o "$body_file" -D "$headers_file" -w "%{http_code}" \
+                -X POST \
+                -H "Content-Type: application/json" \
+                -H "X-Request-ID: ${req_id}" \
+                --max-time 15 \
+                --data "$payload" \
+                "${BASE_URL}/webhooks/stripe")
+            fi
+
+            echo "/webhooks/stripe (${label}) returned HTTP ${code}"
+            case "|${allowed_codes}|" in
+              *"|${code}|"*)
+                ;;
+              *)
+                echo "Expected one of [${allowed_codes}] for ${label}, got ${code}" >&2
+                cat "$body_file" >&2 || true
+                rm -f "$body_file" "$headers_file"
+                exit 1
+                ;;
+            esac
+
+            if ! grep -qiE '^x-robots-tag:.*noindex' "$headers_file"; then
+              echo "Missing X-Robots-Tag noindex on /webhooks/stripe (${label})" >&2
+              cat "$headers_file" >&2 || true
+              rm -f "$body_file" "$headers_file"
+              exit 1
+            fi
+
+            assert_request_id_header "$headers_file" "$req_id" "/webhooks/stripe (${label})"
+            rm -f "$body_file" "$headers_file"
+            printf '%s' "$code"
+          }
+
+
+
+          echo "Polling ${BASE_URL}/health..."
+          HEALTH_OK=0
+          for attempt in $(seq 1 24); do
+            HEADERS_FILE="$(mktemp)"
+            CODE=$(curl -sS -o /dev/null -D "$HEADERS_FILE" -w "%{http_code}" \
+              -H "X-Request-ID: ${REQ_ID}" \
+              --max-time 10 \
+              "${BASE_URL}/health" || true)
+
+            if [ "$CODE" = "200" ]; then
+              assert_request_id_header "$HEADERS_FILE" "$REQ_ID" "GET /health"
+              rm -f "$HEADERS_FILE"
+              HEALTH_OK=1
+              echo "/health returned 200 on attempt ${attempt}."
+              break
+            fi
+
+            rm -f "$HEADERS_FILE"
+            echo "Attempt ${attempt}/24: /health returned ${CODE:-err}; retrying in 5s..."
+            sleep 5
+          done
+
+          if [ "$HEALTH_OK" -ne 1 ]; then
+            echo "Staging /health failed to reach 200 after rollout window." >&2
+            exit 1
+          fi
+
+          # Assert noindex on private & webhook routes (handles 401/403/405 responses too)
+          assert_noindex_header "/webhooks/stripe" "POST"
+          assert_noindex_header "/v1/validate" "GET"
+
+          # Negative checks: missing, invalid, malformed, and replayed unsigned Stripe webhooks
+          echo "Verifying /webhooks/stripe rejects missing, invalid, malformed, and replayed probes..."
+          send_webhook_probe "missing-sig" "${REQ_ID}-missing-sig" \
+            '{"id":"evt_smoke_missing_sig","object":"event","type":"checkout.session.completed"}' \
+            "" "400|401" >/dev/null
+
+          FIRST_INVALID_CODE=$(send_webhook_probe "invalid-sig-1" "${REQ_ID}-invalid-sig-1" \
+            '{"id":"evt_smoke_replay_probe","object":"event","type":"checkout.session.completed"}' \
+            "Stripe-Signature: t=1,v1=invalid_smoke_signature" "400|401")
+
+          SECOND_INVALID_CODE=$(send_webhook_probe "invalid-sig-replay" "${REQ_ID}-invalid-sig-2" \
+            '{"id":"evt_smoke_replay_probe","object":"event","type":"checkout.session.completed"}' \
+            "Stripe-Signature: t=1,v1=invalid_smoke_signature" "400|401")
+
+          if [ "$FIRST_INVALID_CODE" != "$SECOND_INVALID_CODE" ]; then
+            echo "Replay status drift on /webhooks/stripe: first=${FIRST_INVALID_CODE}, replay=${SECOND_INVALID_CODE}" >&2
+            exit 1
+          fi
+
+          send_webhook_probe "malformed-json" "${REQ_ID}-malformed-json" \
+            '{"id":"evt_smoke_malformed", not-valid-json' \
+            "Stripe-Signature: t=1,v1=malformed_smoke_signature" "400|401|415" >/dev/null
+
+          XXE_PROBE_XML='<?xml version="1.0"?><!DOCTYPE Invoice [<!ENTITY xxe "xxe_probe">]><Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><ID>&xxe;</ID></Invoice>'
+          SAMPLE_XML='<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><ID>INV-SMOKE-001</ID></Invoice>'
+
+          if [ -n "${STAGING_API_KEY:-}" ]; then
+            echo "Verifying /v1/validate rejects DOCTYPE/ENTITY XML payload..."
+            BODY_FILE="$(mktemp)"
+            HEADERS_FILE="$(mktemp)"
+            CODE=$(curl -sS -o "$BODY_FILE" -D "$HEADERS_FILE" -w "%{http_code}" \
+              -X POST \
+              -H "Authorization: Bearer ${STAGING_API_KEY}" \
+              -H "Content-Type: application/xml" \
+              -H "X-Request-ID: ${REQ_ID}-xxe" \
+              --max-time 15 \
+              --data "$XXE_PROBE_XML" \
+              "${BASE_URL}/v1/validate")
+
+            echo "/v1/validate XXE probe returned HTTP ${CODE}"
+            case "$CODE" in
+              400|422)
+                ;;
+              *)
+                echo "Expected 400 or 422 for XXE XML probe, got ${CODE}" >&2
+                cat "$BODY_FILE" >&2 || true
+                rm -f "$BODY_FILE" "$HEADERS_FILE"
+                exit 1
+                ;;
+            esac
+            assert_request_id_header "$HEADERS_FILE" "${REQ_ID}-xxe" "/v1/validate XXE probe"
+            rm -f "$BODY_FILE" "$HEADERS_FILE"
+
+            echo "Running authenticated /v1/validate smoke check..."
+            BODY_FILE="$(mktemp)"
+            HEADERS_FILE="$(mktemp)"
+            CODE=$(curl -sS -o "$BODY_FILE" -D "$HEADERS_FILE" -w "%{http_code}" \
+              -X POST \
+              -H "Authorization: Bearer ${STAGING_API_KEY}" \
+              -H "Content-Type: application/xml" \
+              -H "X-Request-ID: ${REQ_ID}-val" \
+              --max-time 15 \
+              --data "$SAMPLE_XML" \
+              "${BASE_URL}/v1/validate")
+
+            echo "/v1/validate returned HTTP ${CODE}"
+            case "$CODE" in
+              200|400|422)
+                ;;
+              *)
+                cat "$BODY_FILE" >&2 || true
+                rm -f "$BODY_FILE" "$HEADERS_FILE"
+                exit 1
+                ;;
+            esac
+            assert_request_id_header "$HEADERS_FILE" "${REQ_ID}-val" "/v1/validate"
+            rm -f "$BODY_FILE" "$HEADERS_FILE"
+          else
+            echo "STAGING_API_KEY not set; verifying /v1/validate rejects unauthenticated requests..."
+            HEADERS_FILE="$(mktemp)"
+            CODE=$(curl -sS -o /dev/null -D "$HEADERS_FILE" -w "%{http_code}" \
+              -X POST \
+              -H "Content-Type: application/xml" \
+              -H "X-Request-ID: ${REQ_ID}-auth" \
+              --max-time 15 \
+              --data "$XXE_PROBE_XML" \
+              "${BASE_URL}/v1/validate")
+
+            echo "/v1/validate unauthenticated HTTP ${CODE}"
+            if [ "$CODE" != "401" ] && [ "$CODE" != "403" ]; then
+              echo "Expected 401 or 403 for unauthenticated /v1/validate, got ${CODE}" >&2
+              rm -f "$HEADERS_FILE"
+              exit 1
+            fi
+            assert_request_id_header "$HEADERS_FILE" "${REQ_ID}-auth" "/v1/validate unauthenticated"
+            rm -f "$HEADERS_FILE"
+          fi
+
+      - name: Audit stripe_webhook_events and pending_key_deliveries for smoke probe leakage
+        id: staging_webhook_audit
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+
+          echo "Auditing public.stripe_webhook_events (read-only)..."
+          psql "$DATABASE_URL" \
+            -v ON_ERROR_STOP=1 \
+            -X \
+            --set=default_transaction_read_only=on \
+            -At -c "
+              SELECT COUNT(*)
+              FROM public.stripe_webhook_events
+              WHERE event_id LIKE 'evt_smoke_%';
+            " | {
+              read -r leaked_count
+              echo "Smoke probe rows in stripe_webhook_events: ${leaked_count}"
+              if [ "${leaked_count:-0}" -ne 0 ]; then
+                echo "ERROR: Detected ${leaked_count} synthetic smoke webhook rows in public.stripe_webhook_events." >&2
+                exit 1
+              fi
+            }
+
+          echo "Auditing public.pending_key_deliveries for orphans or smoke links (read-only)..."
+          psql "$DATABASE_URL" \
+            -v ON_ERROR_STOP=1 \
+            -X \
+            --set=default_transaction_read_only=on \
+            -At -c "
+              SELECT COUNT(*)
+              FROM public.pending_key_deliveries d
+              LEFT JOIN public.stripe_webhook_events e
+                ON (d.stripe_event_id IS NOT NULL AND d.stripe_event_id = e.event_id)
+                OR (d.checkout_session_id IS NOT NULL AND d.checkout_session_id = e.checkout_session_id)
+              WHERE d.stripe_event_id LIKE 'evt_smoke_%'
+                 OR d.checkout_session_id LIKE 'cs_smoke_%'
+                 OR (
+                   e.event_id IS NULL
+                   AND (d.stripe_event_id IS NOT NULL OR d.checkout_session_id IS NOT NULL)
+                 );
+            " | {
+              read -r orphan_count
+              echo "Orphaned or smoke-linked pending_key_deliveries rows: ${orphan_count}"
+              if [ "${orphan_count:-0}" -ne 0 ]; then
+                echo "ERROR: Detected ${orphan_count} orphaned or smoke-linked pending_key_deliveries rows." >&2
+                exit 1
+              fi
+            }
+
+          psql "$DATABASE_URL" \
+            -v ON_ERROR_STOP=1 \
+            -X \
+            --set=default_transaction_read_only=on \
+            -c "
+              SELECT COUNT(*) AS total_events,
+                     MAX(received_at) AS latest_event_at
+              FROM public.stripe_webhook_events;
+            "
+
+      - name: Write staging verification summary
+        id: staging_summary
+        if: always()
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL }}
+          DEPLOY_TARGET: ${{ vars.STAGING_DEPLOY_TARGET || 'unset' }}
+          SMOKE_OUTCOME: ${{ steps.staging_smoke.outcome || 'skipped' }}
+          AUDIT_OUTCOME: ${{ steps.staging_webhook_audit.outcome || 'skipped' }}
+          RESOLVED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          SHORT_SHA="${RESOLVED_SHA:0:12}"
+          {
+            echo "## Staging Verification Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Target** | \`${DEPLOY_TARGET}\` |"
+            echo "| **Commit SHA** | \`${SHORT_SHA}\` (\`${RESOLVED_SHA}\`) |"
+            echo "| **Endpoint** | ${STAGING_URL:-<unset>} |"
+            echo "| **Smoke Check** | \`${SMOKE_OUTCOME}\` |"
+            echo "| **Webhook & Orphan Audit** | \`${AUDIT_OUTCOME}\` |"
+            echo "| **Workflow Run** | #${GITHUB_RUN_NUMBER} (attempt ${GITHUB_RUN_ATTEMPT}) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+
+
+
+  sql-ddl-validation:
+    name: SQL DDL & Seed Syntax Check
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: einvoice_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Apply DDL schemas and SQL seeds against Postgres 16
+        run: |
+          set -euo pipefail
+          applied=0
+          for sql_file in schema/*.sql db/*.sql sql/*.sql; do
+            if [ -f "$sql_file" ]; then
+              echo "Applying $sql_file ..."
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$sql_file"
+              applied=$((applied + 1))
+            fi
+          done
+          if [ "$applied" -eq 0 ]; then
+            echo "No SQL files found in schema/, db/, or sql/."
+            exit 1
+          fi
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "\dt"
+
+
+
+  integration-claim-key:
+    name: Gated Postgres Integration (claim-key)
+    needs: [unit-tests, sql-ddl-validation]
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.run_integration_tests) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-integration')) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: einvoice_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install PostgreSQL client & Python deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install pytest httpx
+
+      - name: Apply schema SQL & seeds
+        run: |
+          set -euo pipefail
+          for sql_file in \
+            schema/einvoice_pseo.sql \
+            schema/billing_keys.sql \
+            schema/seed_error_codes.sql \
+            schema/seed_pseo_pages.sql \
+            schema/03_pepper_rotation.sql \
+
+            schema/04_webhook_idempotency.sql \
+            schema/05_webhook_archive.sql
+          do
+            if [ -f "$sql_file" ]; then
+              echo "Applying $sql_file ..."
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$sql_file"
+            fi
+          done
+
+      - name: Verify integration test discovery & run suite
+        env:
+          RUN_INTEGRATION_TESTS: "1"
+          INTEGRATION_DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/einvoice_ci"
+        run: |
+          set -euo pipefail
+          pytest --collect-only -q -m integration
+          pytest -v -m integration

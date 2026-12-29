@@ -1,0 +1,98 @@
+name: Sync Branch Ruleset
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate and print payload without calling POST/PUT"
+        type: boolean
+        default: true
+      ruleset_path:
+        description: "Path to ruleset JSON file"
+        type: string
+        default: "config/ruleset-main.json"
+
+permissions:
+  contents: read
+
+jobs:
+  sync-ruleset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: governance
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate ruleset JSON and required CI checks
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path(os.environ["RULESET_PATH"])
+          data = json.loads(path.read_text(encoding="utf-8"))
+
+          assert data.get("target") == "branch", "ruleset target must be 'branch'"
+          assert data.get("enforcement") == "active", "ruleset enforcement must be 'active'"
+          assert "refs/heads/main" in data.get("conditions", {}).get("ref_name", {}).get("include", []), (
+              "ruleset must include refs/heads/main"
+          )
+
+          status_rule = next(
+              (r for r in data.get("rules", []) if r.get("type") == "required_status_checks"),
+              None,
+          )
+          assert status_rule is not None, "missing required_status_checks rule"
+          contexts = {
+              entry.get("context")
+              for entry in status_rule.get("parameters", {}).get("required_status_checks", [])
+              if isinstance(entry, dict)
+          }
+          missing = sorted({"unit-tests", "integration-tests"} - contexts)
+          assert not missing, f"missing required contexts: {missing}"
+          print(f"Validated {path} (name={data.get('name')!r}, contexts={sorted(contexts)})")
+          PY
+        env:
+          RULESET_PATH: ${{ inputs.ruleset_path }}
+
+      - name: Apply ruleset via GitHub API
+        env:
+          GH_TOKEN: ${{ secrets.RULESET_ADMIN_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+          RULESET_PATH: ${{ inputs.ruleset_path }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          TARGET_NAME=$(jq -r '.name' "$RULESET_PATH")
+          EXISTING_ID=$(
+            gh api -H "Accept: application/vnd.github+json" "repos/${REPO}/rulesets" \
+              --jq --arg name "$TARGET_NAME" '.[] | select(.name == $name) | .id' | head -n 1
+          )
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "DRY RUN: target_name=${TARGET_NAME} existing_id=${EXISTING_ID:-<none>}"
+            jq '.' "$RULESET_PATH"
+            exit 0
+          fi
+
+          if [ -n "$EXISTING_ID" ]; then
+            echo "Updating ruleset '${TARGET_NAME}' (id=${EXISTING_ID})..."
+            gh api \
+              --method PUT \
+              -H "Accept: application/vnd.github+json" \
+              "repos/${REPO}/rulesets/${EXISTING_ID}" \
+              --input "$RULESET_PATH" > /dev/null
+          else
+            echo "Creating ruleset '${TARGET_NAME}'..."
+            gh api \
+              --method POST \
+              -H "Accept: application/vnd.github+json" \
+              "repos/${REPO}/rulesets" \
+              --input "$RULESET_PATH" > /dev/null
+          fi
+
+          echo "Ruleset synced successfully."

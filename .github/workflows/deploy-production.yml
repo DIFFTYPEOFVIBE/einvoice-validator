@@ -1,0 +1,425 @@
+name: Deploy Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_target:
+        description: "Target runtime platform for production"
+        type: choice
+        required: true
+        default: railway
+        options:
+          - railway
+          - fly
+      confirm_production:
+        description: "Type DEPLOY_PROD to confirm production rollout"
+        type: string
+        required: true
+      git_ref:
+        description: "Optional commit SHA, tag, or ref to deploy/rollback (blank = main HEAD)"
+        type: string
+        required: false
+        default: ""
+      run_migrations:
+        description: "Run pre/post verify_schema.sql and SQL migrations under pg_advisory_lock"
+        type: boolean
+        required: true
+        default: true
+
+concurrency:
+  group: deploy-production-${{ inputs.deploy_target }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+
+    steps:
+      - name: Guard manual confirmation phrase
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.confirm_production }}" != "DEPLOY_PROD" ]; then
+            echo "Aborted: confirm_production must be exactly DEPLOY_PROD." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.git_ref || 'main' }}
+          fetch-depth: 0
+
+      - name: Verify pinned git_ref and log resolved SHA
+        id: resolve_sha
+        run: |
+          set -euo pipefail
+          RESOLVED_SHA="$(git rev-parse --verify "${GITHUB_SHA}^{commit}")"
+          git fetch --no-tags origin main
+          MAIN_SHA="$(git rev-parse --verify FETCH_HEAD)"
+
+          REF_DIFFERS="false"
+          if [ -n "${{ inputs.git_ref }}" ] && [ "$RESOLVED_SHA" != "$MAIN_SHA" ]; then
+            REF_DIFFERS="true"
+          fi
+
+          {
+            echo "sha=${RESOLVED_SHA}"
+            echo "main_sha=${MAIN_SHA}"
+            echo "ref_differs=${REF_DIFFERS}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Deploying target=${{ inputs.deploy_target }} ref='${{ inputs.git_ref || 'main' }}' sha=${RESOLVED_SHA} main=${MAIN_SHA} differs=${REF_DIFFERS}"
+
+          if [ -n "${{ inputs.git_ref }}" ] && ! git merge-base --is-ancestor "$RESOLVED_SHA" "$MAIN_SHA"; then
+            echo "WARNING: ${RESOLVED_SHA} is not an ancestor of origin/main; verify rollback provenance." >&2
+          fi
+
+      - name: Verify all active main branch rulesets match config/rulesets/*.json
+        id: ruleset_drift_check
+        env:
+          GH_TOKEN: ${{ secrets.RULESET_AUDIT_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+          RULESETS_DIR: config/rulesets
+        run: |
+          chmod +x scripts/check_main_rulesets.sh
+          ./scripts/check_main_rulesets.sh
+
+      - name: Install PostgreSQL client
+        if: ${{ inputs.run_migrations }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Install Railway CLI
+        if: ${{ inputs.deploy_target == 'railway' }}
+        run: |
+          npm install -g @railway/cli
+
+      - name: Install Fly CLI
+        if: ${{ inputs.deploy_target == 'fly' }}
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Run serialized production migrations & schema verification
+        if: ${{ inputs.run_migrations }}
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          DEPLOY_TARGET: "none"
+          LOCK_TIMEOUT_MS: "5000"
+          STATEMENT_TIMEOUT_MS: "30000"
+        run: |
+          chmod +x scripts/deploy_staging.sh
+          ./scripts/deploy_staging.sh
+
+      - name: Deploy production container
+        env:
+          DEPLOY_TARGET: ${{ inputs.deploy_target }}
+          RAILWAY_TOKEN: ${{ secrets.PROD_RAILWAY_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.PROD_FLY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "$DEPLOY_TARGET" in
+            railway)
+              railway up --detach
+              ;;
+            fly)
+              flyctl deploy --remote-only
+              ;;
+            *)
+              echo "Unsupported deploy_target: $DEPLOY_TARGET" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Smoke check production /health, headers, XXE, and webhooks
+        id: smoke_check
+        env:
+          PROD_URL: ${{ vars.PROD_URL }}
+          PROD_API_KEY: ${{ secrets.PROD_API_KEY }}
+        run: |
+          set -euo pipefail
+
+          BASE_URL="${PROD_URL:?PROD_URL is required}"
+          BASE_URL="${BASE_URL%/}"
+          REQ_ID="prod-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          assert_request_id_header() {
+            local headers_file="$1"
+            local expected_id="$2"
+            local context="$3"
+            local actual_id
+
+            actual_id=$(
+              awk 'BEGIN{IGNORECASE=1} /^x-request-id:/ {
+                sub(/^[^:]*:[[:space:]]*/, "");
+                gsub(/\r$/, "");
+                print;
+                exit
+              }' "$headers_file"
+            )
+
+            if [ -z "$actual_id" ] || [ "$actual_id" != "$expected_id" ]; then
+              echo "X-Request-ID mismatch on ${context}: expected '${expected_id}', got '${actual_id:-<missing>}'" >&2
+              cat "$headers_file" >&2 || true
+              exit 1
+            fi
+          }
+
+          assert_noindex_header() {
+            local path="$1"
+            local method="${2:-GET}"
+            local headers_file
+            headers_file="$(mktemp)"
+
+            curl -sS -o /dev/null -D "$headers_file" \
+              -X "$method" \
+              -H "X-Request-ID: ${REQ_ID}-robots" \
+              --max-time 10 \
+              "${BASE_URL}${path}" >/dev/null
+
+            if ! grep -qiE '^x-robots-tag:.*noindex' "$headers_file"; then
+              echo "Missing X-Robots-Tag noindex on ${method} ${path}" >&2
+              rm -f "$headers_file"
+              exit 1
+            fi
+            assert_request_id_header "$headers_file" "${REQ_ID}-robots" "${method} ${path}"
+            rm -f "$headers_file"
+          }
+
+          echo "Polling ${BASE_URL}/health..."
+          HEALTH_OK=0
+          for attempt in $(seq 1 24); do
+            HEADERS_FILE="$(mktemp)"
+            CODE=$(curl -sS -o /dev/null -D "$HEADERS_FILE" -w "%{http_code}" \
+              -H "X-Request-ID: ${REQ_ID}" \
+              --max-time 10 \
+              "${BASE_URL}/health" || true)
+
+            if [ "$CODE" = "200" ]; then
+              assert_request_id_header "$HEADERS_FILE" "$REQ_ID" "GET /health"
+              rm -f "$HEADERS_FILE"
+              HEALTH_OK=1
+              break
+            fi
+            rm -f "$HEADERS_FILE"
+            sleep 5
+          done
+
+          if [ "$HEALTH_OK" -ne 1 ]; then
+            echo "Production /health failed to reach 200." >&2
+            exit 1
+          fi
+
+          assert_noindex_header "/webhooks/stripe" "POST"
+          assert_noindex_header "/v1/validate" "GET"
+
+
+          send_webhook_probe() {
+            local label="$1"
+            local req_id="$2"
+            local payload="$3"
+            local sig_header="$4"
+            local allowed_codes="$5"
+            local body_file headers_file code
+
+            body_file="$(mktemp)"
+            headers_file="$(mktemp)"
+
+            if [ -n "$sig_header" ]; then
+              code=$(curl -sS -o "$body_file" -D "$headers_file" -w "%{http_code}" \
+                -X POST \
+                -H "Content-Type: application/json" \
+                -H "$sig_header" \
+                -H "X-Request-ID: ${req_id}" \
+                --max-time 15 \
+                --data "$payload" \
+                "${BASE_URL}/webhooks/stripe")
+            else
+              code=$(curl -sS -o "$body_file" -D "$headers_file" -w "%{http_code}" \
+                -X POST \
+                -H "Content-Type: application/json" \
+                -H "X-Request-ID: ${req_id}" \
+                --max-time 15 \
+                --data "$payload" \
+                "${BASE_URL}/webhooks/stripe")
+            fi
+
+            case "|${allowed_codes}|" in
+              *"|${code}|"*) ;;
+              *)
+                echo "Unexpected ${label} status ${code} on /webhooks/stripe" >&2
+                cat "$body_file" >&2 || true
+                rm -f "$body_file" "$headers_file"
+                exit 1
+                ;;
+            esac
+
+            grep -qiE '^x-robots-tag:.*noindex' "$headers_file"
+            assert_request_id_header "$headers_file" "$req_id" "/webhooks/stripe (${label})"
+            rm -f "$body_file" "$headers_file"
+            printf '%s' "$code"
+          }
+
+          send_webhook_probe "missing-sig" "${REQ_ID}-missing-sig" \
+            '{"id":"evt_smoke_missing_sig","object":"event","type":"checkout.session.completed"}' \
+            "" "400|401" >/dev/null
+
+          FIRST_CODE=$(send_webhook_probe "invalid-sig-1" "${REQ_ID}-invalid-sig-1" \
+            '{"id":"evt_smoke_replay_probe","object":"event","type":"checkout.session.completed"}' \
+            "Stripe-Signature: t=1,v1=invalid_smoke_signature" "400|401")
+          SECOND_CODE=$(send_webhook_probe "invalid-sig-2" "${REQ_ID}-invalid-sig-2" \
+            '{"id":"evt_smoke_replay_probe","object":"event","type":"checkout.session.completed"}' \
+            "Stripe-Signature: t=1,v1=invalid_smoke_signature" "400|401")
+          [ "$FIRST_CODE" = "$SECOND_CODE" ]
+
+          send_webhook_probe "malformed-json" "${REQ_ID}-malformed-json" \
+            '{"id":"evt_smoke_malformed", not-valid' \
+            "Stripe-Signature: t=1,v1=malformed_smoke_signature" "400|401|415" >/dev/null
+
+          XXE_PROBE_XML='<?xml version="1.0"?><!DOCTYPE Invoice [<!ENTITY xxe "xxe_probe">]><Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><ID>&xxe;</ID></Invoice>'
+          SAMPLE_XML='<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><ID>INV-PROD-SMOKE-001</ID></Invoice>'
+
+          BODY_FILE="$(mktemp)"
+          HEADERS_FILE="$(mktemp)"
+          CODE=$(curl -sS -o "$BODY_FILE" -D "$HEADERS_FILE" -w "%{http_code}" \
+            -X POST \
+            -H "Authorization: Bearer ${PROD_API_KEY:?PROD_API_KEY is required}" \
+            -H "Content-Type: application/xml" \
+            -H "X-Request-ID: ${REQ_ID}-xxe" \
+            --max-time 15 \
+            --data "$XXE_PROBE_XML" \
+            "${BASE_URL}/v1/validate")
+          case "$CODE" in
+            400|422) ;;
+            *) echo "Expected XXE rejection, got ${CODE}" >&2; exit 1 ;;
+          esac
+          assert_request_id_header "$HEADERS_FILE" "${REQ_ID}-xxe" "/v1/validate XXE probe"
+          rm -f "$BODY_FILE" "$HEADERS_FILE"
+
+          BODY_FILE="$(mktemp)"
+          HEADERS_FILE="$(mktemp)"
+          CODE=$(curl -sS -o "$BODY_FILE" -D "$HEADERS_FILE" -w "%{http_code}" \
+            -X POST \
+            -H "Authorization: Bearer ${PROD_API_KEY}" \
+            -H "Content-Type: application/xml" \
+            -H "X-Request-ID: ${REQ_ID}-val" \
+            --max-time 15 \
+            --data "$SAMPLE_XML" \
+            "${BASE_URL}/v1/validate")
+          case "$CODE" in
+            200|400|422) ;;
+            *) echo "Unexpected /v1/validate status ${CODE}" >&2; exit 1 ;;
+          esac
+          assert_request_id_header "$HEADERS_FILE" "${REQ_ID}-val" "/v1/validate"
+          rm -f "$BODY_FILE" "$HEADERS_FILE"
+
+      - name: Read-only audit of stripe_webhook_events and pending_key_deliveries
+        id: webhook_audit
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+
+          psql "$DATABASE_URL" \
+            -v ON_ERROR_STOP=1 \
+            -X \
+            --set=default_transaction_read_only=on \
+            -At -c "SELECT COUNT(*) FROM public.stripe_webhook_events WHERE event_id LIKE 'evt_smoke_%';" | {
+              read -r leaked
+              echo "Leaked smoke rows in prod stripe_webhook_events: ${leaked}"
+              [ "${leaked:-0}" -eq 0 ]
+            }
+
+          psql "$DATABASE_URL" \
+            -v ON_ERROR_STOP=1 \
+            -X \
+            --set=default_transaction_read_only=on \
+            -At -c "
+              SELECT COUNT(*)
+              FROM public.pending_key_deliveries d
+              LEFT JOIN public.stripe_webhook_events e
+                ON (d.stripe_event_id IS NOT NULL AND d.stripe_event_id = e.event_id)
+                OR (d.checkout_session_id IS NOT NULL AND d.checkout_session_id = e.checkout_session_id)
+              WHERE d.stripe_event_id LIKE 'evt_smoke_%'
+                 OR d.checkout_session_id LIKE 'cs_smoke_%'
+                 OR (
+                   e.event_id IS NULL
+                   AND (d.stripe_event_id IS NOT NULL OR d.checkout_session_id IS NOT NULL)
+                 );
+            " | {
+              read -r orphans
+              echo "Orphaned or smoke-linked pending_key_deliveries rows: ${orphans}"
+              [ "${orphans:-0}" -eq 0 ]
+            }
+
+      - name: Write production deployment summary
+        id: job_summary
+        if: always()
+        env:
+          RESOLVED_SHA: ${{ steps.resolve_sha.outputs.sha || github.sha }}
+          MAIN_SHA: ${{ steps.resolve_sha.outputs.main_sha || '' }}
+          REF_DIFFERS: ${{ steps.resolve_sha.outputs.ref_differs || 'false' }}
+          DEPLOY_TARGET: ${{ inputs.deploy_target }}
+          GIT_REF: ${{ inputs.git_ref || 'main' }}
+          RUN_MIGRATIONS: ${{ inputs.run_migrations }}
+          RULESET_DRIFT_OUTCOME: ${{ steps.ruleset_drift_check.outcome || 'skipped' }}
+          RULESET_VERIFIED_COUNT: ${{ steps.ruleset_drift_check.outputs.verified_count || '0' }}
+          RULESET_VERIFIED_SLUGS: ${{ steps.ruleset_drift_check.outputs.verified_slugs || '' }}
+          RULESET_DRIFTED_SLUGS: ${{ steps.ruleset_drift_check.outputs.drifted_slugs || '' }}
+          SMOKE_OUTCOME: ${{ steps.smoke_check.outcome || 'skipped' }}
+          AUDIT_OUTCOME: ${{ steps.webhook_audit.outcome || 'skipped' }}
+          PROD_URL: ${{ vars.PROD_URL }}
+        run: |
+          set -euo pipefail
+
+          SHORT_SHA="${RESOLVED_SHA:0:12}"
+          SHORT_MAIN="${MAIN_SHA:0:12}"
+          MODE_LABEL="main HEAD"
+          if [ "$REF_DIFFERS" = "true" ]; then
+            MODE_LABEL="PINNED / ROLLBACK (differs from main HEAD)"
+          fi
+
+          RULESET_SUMMARY="${RULESET_DRIFT_OUTCOME} (${RULESET_VERIFIED_COUNT} matched)"
+          if [ "$RULESET_DRIFT_OUTCOME" = "skipped" ]; then
+            RULESET_SUMMARY="skipped"
+          elif [ -n "$RULESET_VERIFIED_SLUGS" ]; then
+            RULESET_SUMMARY="${RULESET_SUMMARY}: ${RULESET_VERIFIED_SLUGS}"
+          fi
+
+          {
+            echo "## Production Deployment Summary"
+            echo ""
+            if [ "$REF_DIFFERS" = "true" ]; then
+              echo "> [!WARNING]"
+              echo "> **Pinned or rollback deployment detected:** Requested ref \`${GIT_REF}\` (\`${SHORT_SHA}\`) differs from \`origin/main\` HEAD (\`${SHORT_MAIN:-unknown}\`). Confirm \`run_migrations\` matches schema compatibility."
+              echo "> **Post-rollback checks:** Confirm \`/health\` is 200, \`/v1/validate\` rejects XXE and accepts a known-good key, Stripe webhook retries/idempotency remain clean, and \`pending_key_deliveries\` has zero new orphans."
+              echo ""
+            fi
+            if [ -n "$RULESET_DRIFTED_SLUGS" ]; then
+              echo "> [!CAUTION]"
+              echo "> **Ruleset drift detected:** \`${RULESET_DRIFTED_SLUGS}\` differed from \`config/rulesets/*.json\`, lacked a baseline, or had an orphaned baseline file."
+              echo ""
+            fi
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Target** | \`${DEPLOY_TARGET}\` |"
+            echo "| **Release Mode** | **${MODE_LABEL}** |"
+            echo "| **Requested Ref** | \`${GIT_REF}\` |"
+            echo "| **Resolved SHA** | \`${SHORT_SHA}\` (\`${RESOLVED_SHA}\`) |"
+            echo "| **origin/main HEAD** | \`${SHORT_MAIN:-unknown}\` |"
+            echo "| **Endpoint** | ${PROD_URL:-<unset>} |"
+            echo "| **Migrations** | \`${RUN_MIGRATIONS}\` |"
+            echo "| **Ruleset Drift Check** | \`${RULESET_SUMMARY}\` |"
+            if [ -n "$RULESET_DRIFTED_SLUGS" ]; then
+              echo "| **Drifted Rulesets** | \`${RULESET_DRIFTED_SLUGS}\` |"
+            fi
+            echo "| **Smoke Check** | \`${SMOKE_OUTCOME}\` |"
+            echo "| **Webhook & Orphan Audit** | \`${AUDIT_OUTCOME}\` |"
+            echo "| **Workflow Run** | #${GITHUB_RUN_NUMBER} (attempt ${GITHUB_RUN_ATTEMPT}) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+

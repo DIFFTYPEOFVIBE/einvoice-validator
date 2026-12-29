@@ -1,0 +1,7 @@
+paths:
+  .github/workflows/ruleset-drift.yml:
+    ignore: []
+  .github/workflows/deploy-production.yml:
+    ignore: []
+self-hosted-runner:
+  labels: []
