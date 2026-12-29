@@ -117,7 +117,10 @@ def rotate_batch(
                     rotated += 1
 
             if dry_run:
-                conn.rollback()
+                if hasattr(conn, "_num_transactions"):
+                    raise psycopg.Rollback()
+                else:
+                    conn.rollback()
 
     return rotated
 
@@ -138,7 +141,10 @@ def revoke_expired_v1(db_url: str, *, dry_run: bool = True) -> int:
                 cur.execute(sql, (now, now))
                 count = cur.rowcount
             if dry_run:
-                conn.rollback()
+                if hasattr(conn, "_num_transactions"):
+                    raise psycopg.Rollback()
+                else:
+                    conn.rollback()
     return count
 
 

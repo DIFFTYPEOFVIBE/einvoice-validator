@@ -2,7 +2,7 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- 1. Standards & Mandate Profiles (EN 16931, Peppol BIS 3.0, XRechnung, etc.)
-CREATE TABLE standards (
+CREATE TABLE IF NOT EXISTS standards (
     id              SMALLSERIAL PRIMARY KEY,
     slug            TEXT NOT NULL UNIQUE,          -- e.g. 'en16931', 'peppol-bis-3', 'xrechnung'
     display_name    TEXT NOT NULL,                 -- e.g. 'EN 16931', 'Peppol BIS 3.0', 'XRechnung'
@@ -12,7 +12,7 @@ CREATE TABLE standards (
 );
 
 -- 2. Deterministic Error / Rule Codes (versioned by effective window)
-CREATE TABLE error_codes (
+CREATE TABLE IF NOT EXISTS error_codes (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     standard_id         SMALLINT NOT NULL REFERENCES standards(id) ON DELETE CASCADE,
     code                TEXT NOT NULL,                 -- e.g. 'BR-CO-15', 'PEPPOL-EN16931-R003'
@@ -37,12 +37,12 @@ CREATE TABLE error_codes (
     CONSTRAINT chk_effective_dates CHECK (effective_to IS NULL OR effective_to >= effective_from)
 );
 
-CREATE INDEX idx_error_codes_lookup
+CREATE INDEX IF NOT EXISTS idx_error_codes_lookup
     ON error_codes (standard_id, code, is_active)
     WHERE is_active = TRUE;
 
 -- 3. Programmatic SEO Pages (1-to-many or 1-to-1 with error_codes for localized/variant URLs)
-CREATE TABLE pseo_pages (
+CREATE TABLE IF NOT EXISTS pseo_pages (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     error_code_id       UUID NOT NULL REFERENCES error_codes(id) ON DELETE CASCADE,
     locale              TEXT NOT NULL DEFAULT 'en',  -- 'en', 'de', 'fr', etc.
@@ -61,14 +61,14 @@ CREATE TABLE pseo_pages (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_pseo_pages_status_locale
+CREATE INDEX IF NOT EXISTS idx_pseo_pages_status_locale
     ON pseo_pages (status, locale, published_at DESC);
 
-CREATE INDEX idx_pseo_pages_error_code
+CREATE INDEX IF NOT EXISTS idx_pseo_pages_error_code
     ON pseo_pages (error_code_id);
 
 -- 4. Anonymized Telemetry Only (no XML payloads, no PII, no invoice IDs)
-CREATE TABLE validation_rule_stats (
+CREATE TABLE IF NOT EXISTS validation_rule_stats (
     bucket_date         DATE NOT NULL,
     standard_id         SMALLINT NOT NULL REFERENCES standards(id) ON DELETE CASCADE,
     code                TEXT NOT NULL,

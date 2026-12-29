@@ -122,8 +122,9 @@ def test_real_postgres_concurrent_claims_burn_once_and_wipe_secret(
             async def run_race():
                 transport = ASGITransport(app=claim_app)
                 async with AsyncClient(transport=transport, base_url="http://test") as client:
-                    req = client.post("/v1/billing/claim-key", json={"session_id": session_id})
-                    return await asyncio.gather(req, req)
+                    req_a = client.post("/v1/billing/claim-key", json={"session_id": session_id})
+                    req_b = client.post("/v1/billing/claim-key", json={"session_id": session_id})
+                    return await asyncio.gather(req_a, req_b)
 
             res_a, res_b = asyncio.run(run_race())
             statuses = sorted([res_a.status_code, res_b.status_code])

@@ -16,7 +16,7 @@ seed_rows (
          'An Invoice shall have an Invoice identifier (cbc:ID).',
          'Populate a unique, non-empty invoice identifier in cbc:ID.',
          '<cbc:ID></cbc:ID>', '<cbc:ID>INV-2027-0001</cbc:ID>',
-         DATE '2024-01-01', NULL, TRUE),
+         DATE '2024-01-01', CAST(NULL AS DATE), TRUE),
 
         ('en16931', 'BR-02', '1.3.12', 'error', FALSE, 'manual',
          './cbc:IssueDate', 'BT-2',
@@ -244,34 +244,8 @@ seed_rows (
          'Ensure Price/PriceAmount is zero or greater; use allowances for rebates.',
          '<cbc:PriceAmount currencyID="EUR">-10.00</cbc:PriceAmount>',
          '<cbc:PriceAmount currencyID="EUR">10.00</cbc:PriceAmount>',
-         DATE '2024-01-01', NULL, TRUE)
-)
-INSERT INTO error_codes (
-    standard_id, code, rule_version, severity, auto_fixable, fix_strategy,
-    target_xpath, bt_reference, summary, fix_hint, sample_bad_xml, sample_fixed_xml,
-    effective_from, effective_to, is_active
-)
-SELECT
-    s.id, r.code, r.rule_version, r.severity, r.auto_fixable, r.fix_strategy,
-    r.target_xpath, r.bt_reference, r.summary, r.fix_hint, r.sample_bad_xml, r.sample_fixed_xml,
-    r.effective_from, r.effective_to, r.is_active
-FROM seed_rows r
-JOIN std s ON s.slug = r.standard_slug
-ON CONFLICT (standard_id, code, rule_version, effective_from) DO UPDATE SET
-    severity = EXCLUDED.severity,
-    auto_fixable = EXCLUDED.auto_fixable,
-    fix_strategy = EXCLUDED.fix_strategy,
-    target_xpath = EXCLUDED.target_xpath,
-    bt_reference = EXCLUDED.bt_reference,
-    summary = EXCLUDED.summary,
-    fix_hint = EXCLUDED.fix_hint,
-    sample_bad_xml = EXCLUDED.sample_bad_xml,
-    sample_fixed_xml = EXCLUDED.sample_fixed_xml,
-    effective_to = EXCLUDED.effective_to,
-    is_active = EXCLUDED.is_active,
-    updated_at = now();
+         DATE '2024-01-01', NULL, TRUE),
 
-,
         ('xrechnung', 'XR-01', '3.0.2', 'error', TRUE, 'format_cast',
          './cbc:CustomizationID', 'BT-24',
          'XRechnung requires specification identifier starting with urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung.',
@@ -324,3 +298,28 @@ ON CONFLICT (standard_id, code, rule_version, effective_from) DO UPDATE SET
          '<cbc:PayableAmount currencyID="EUR">200.00</cbc:PayableAmount>',
          '<cbc:PayableAmount currencyID="EUR">119.00</cbc:PayableAmount>',
          DATE '2024-01-01', NULL, TRUE)
+)
+INSERT INTO error_codes (
+    standard_id, code, rule_version, severity, auto_fixable, fix_strategy,
+    target_xpath, bt_reference, summary, fix_hint, sample_bad_xml, sample_fixed_xml,
+    effective_from, effective_to, is_active
+)
+SELECT
+    s.id, r.code, r.rule_version, r.severity, r.auto_fixable, r.fix_strategy,
+    r.target_xpath, r.bt_reference, r.summary, r.fix_hint, r.sample_bad_xml, r.sample_fixed_xml,
+    r.effective_from, r.effective_to::DATE, r.is_active
+FROM seed_rows r
+JOIN std s ON s.slug = r.standard_slug
+ON CONFLICT (standard_id, code, rule_version, effective_from) DO UPDATE SET
+    severity = EXCLUDED.severity,
+    auto_fixable = EXCLUDED.auto_fixable,
+    fix_strategy = EXCLUDED.fix_strategy,
+    target_xpath = EXCLUDED.target_xpath,
+    bt_reference = EXCLUDED.bt_reference,
+    summary = EXCLUDED.summary,
+    fix_hint = EXCLUDED.fix_hint,
+    sample_bad_xml = EXCLUDED.sample_bad_xml,
+    sample_fixed_xml = EXCLUDED.sample_fixed_xml,
+    effective_to = EXCLUDED.effective_to,
+    is_active = EXCLUDED.is_active,
+    updated_at = now();

@@ -94,7 +94,7 @@ def _claim_key_tx(session_id: str, stripe_customer_id: str | None) -> dict | Non
         JOIN api_keys k ON k.id = u.api_key_id;
     """
     try:
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=1) as conn:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
             with conn.transaction():
                 with conn.cursor() as cur:
                     cur.execute(sql, (session_id, stripe_customer_id, stripe_customer_id))
@@ -134,11 +134,17 @@ def _check_delivery_state(session_id: str) -> str:
         WHERE checkout_session_id = %s;
     """
     try:
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=1) as conn:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
             with conn.cursor() as cur:
                 cur.execute(sql, (session_id,))
                 row = cur.fetchone()
         if not row:
+            entry = _PENDING_DELIVERIES.get(session_id)
+            if entry:
+                if entry.get("claimed_at") is not None or not entry.get("secret"):
+                    return "already_claimed"
+                if entry.get("expires_at") and now > entry["expires_at"]:
+                    return "expired"
             return "pending_webhook"
         if row["claimed_at"] is not None or row["one_time_secret"] == "":
             return "already_claimed"
