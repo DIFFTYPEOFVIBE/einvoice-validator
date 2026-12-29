@@ -69,7 +69,7 @@ def get_pseo_page(standard_slug: str, code_slug: str) -> dict | None:
         LIMIT 1;
     """
     try:
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=1) as conn:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
             with conn.cursor() as cur:
                 cur.execute(query, (url_path,))
                 row = cur.fetchone()
@@ -96,7 +96,7 @@ def record_rule_hit(standard_slug: str, code: str, auto_fixed: bool) -> None:
             auto_fixed_count = validation_rule_stats.auto_fixed_count + EXCLUDED.auto_fixed_count;
     """
     try:
-        with psycopg.connect(DATABASE_URL, connect_timeout=1) as conn:
+        with psycopg.connect(DATABASE_URL, connect_timeout=5) as conn:
             with conn.cursor() as cur:
                 cur.execute(query, (code, 1 if auto_fixed else 0, standard_slug))
     except Exception:
@@ -125,7 +125,7 @@ def list_published_sitemap_entries() -> list[dict]:
         ]
 
     try:
-        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=1) as conn:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
             with conn.cursor() as cur:
                 cur.execute(query)
                 return cur.fetchall()
@@ -167,7 +167,7 @@ def get_hub_pages() -> list[dict]:
     """
     if DATABASE_URL:
         try:
-            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=1) as conn:
+            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
                 with conn.cursor() as cur:
                     cur.execute(query)
                     rows = cur.fetchall()
@@ -214,7 +214,7 @@ def list_standards_with_counts() -> list[dict]:
     """
     if DATABASE_URL:
         try:
-            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=1) as conn:
+            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
                 with conn.cursor() as cur:
                     cur.execute(query)
                     rows = cur.fetchall()
@@ -259,7 +259,7 @@ def list_error_codes_for_hub(standard_slug: str | None = None) -> list[dict]:
     """
     if DATABASE_URL:
         try:
-            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=1) as conn:
+            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
                 with conn.cursor() as cur:
                     cur.execute(query, (standard_slug, standard_slug))
                     rows = cur.fetchall()
@@ -295,7 +295,7 @@ def list_standard_hub_lastmod() -> list[dict]:
     """
     if DATABASE_URL:
         try:
-            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=1) as conn:
+            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
                 with conn.cursor() as cur:
                     cur.execute(query)
                     rows = cur.fetchall()
