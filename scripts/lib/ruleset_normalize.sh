@@ -5,7 +5,7 @@ set -euo pipefail
 
 # shellcheck disable=SC2034
 RULESET_NORMALIZE_FILTER='
-  del(.id, .node_id, .source_type, .source, ._links, .created_at, .updated_at)
+  del(.id, .node_id, .source_type, .source, ._links, .created_at, .updated_at, .current_user_can_bypass)
   | .bypass_actors = (
       (.bypass_actors // [])
       | sort_by(
