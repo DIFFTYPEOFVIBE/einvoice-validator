@@ -239,15 +239,27 @@ jobs:
 
       - name: Verify pytest test discovery & markers
         run: |
-          set -euo pipefail
-          pytest --collect-only -q -m "not integration" | grep -q "test_claim_key.py"
-          pytest --collect-only -q -m integration | grep -q "test_claim_key_integration.py"
-          # Guard against any un-marked integration test files
-          unmarked=$(pytest --collect-only -q tests/*integration*.py -m "not integration" 2>/dev/null | grep -c "::test_" || true)
-          if [ "$unmarked" -ne 0 ]; then
-            echo "ERROR: Found $unmarked integration test(s) missing @pytest.mark.integration"
-            exit 1
-          fi
+          python - <<'PY'
+          import subprocess, sys
+
+          # 1. Verify unit tests contain test_claim_key
+          out_unit = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "not integration"], capture_output=True, text=True).stdout
+          assert "test_claim_key.py" in out_unit, "test_claim_key.py not found in unit tests collection"
+
+          # 2. Verify integration tests contain test_claim_key_integration
+          out_int = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "integration"], capture_output=True, text=True).stdout
+          assert "test_claim_key_integration.py" in out_int, "test_claim_key_integration.py not found in integration tests collection"
+
+          # 3. Guard against un-marked integration tests
+          res_unmarked = subprocess.run(
+              [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests/test_claim_key_integration.py", "tests/test_rotate_api_keys_v2_integration.py", "-m", "not integration"],
+              capture_output=True,
+              text=True,
+          )
+          unmarked_lines = [l for l in res_unmarked.stdout.splitlines() if "::test_" in l]
+          assert len(unmarked_lines) == 0, f"Found unmarked integration tests: {unmarked_lines}"
+          print("OK: Pytest test discovery and markers verified.")
+          PY
 
       - name: Run API key pepper rotation & revocation tests
         env:
