@@ -181,7 +181,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-          pip install pytest httpx bandit
+          pip install pytest httpx bandit pytest-asyncio
 
       - name: Static XML parser security audit
         run: |
