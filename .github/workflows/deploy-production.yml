@@ -190,9 +190,9 @@ jobs:
             rm -f "$headers_file"
           }
 
-          echo "Polling ${BASE_URL}/health..."
           HEALTH_OK=0
           for attempt in $(seq 1 24); do
+            echo "Polling ${BASE_URL}/health (attempt ${attempt}/24)..."
             HEADERS_FILE="$(mktemp)"
             CODE=$(curl -sS -o /dev/null -D "$HEADERS_FILE" -w "%{http_code}" \
               -H "X-Request-ID: ${REQ_ID}" \

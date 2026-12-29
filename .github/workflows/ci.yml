@@ -146,6 +146,8 @@ jobs:
               ;;
           esac
 
+          echo "Using actionlint ${ACTIONLINT_ARCH} and shellcheck ${SHELLCHECK_ARCH}"
+
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -807,7 +809,6 @@ jobs:
             schema/seed_error_codes.sql \
             schema/seed_pseo_pages.sql \
             schema/03_pepper_rotation.sql \
-
             schema/04_webhook_idempotency.sql \
             schema/05_webhook_archive.sql
           do
