@@ -24,7 +24,7 @@ ALLOWED_RETURN_ORIGINS = {
     origin.strip().rstrip("/")
     for origin in os.environ.get(
         "BILLING_ALLOWED_ORIGINS",
-        "https://yourdomain.com,http://localhost:3000,http://127.0.0.1:8000",
+        "https://invoicerepair.com,http://localhost:3000,http://127.0.0.1:8000",
     ).split(",")
     if origin.strip()
 }

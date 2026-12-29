@@ -21,7 +21,7 @@ ALLOWED_RETURN_ORIGINS = {
     origin.strip().rstrip("/")
     for origin in os.environ.get(
         "BILLING_ALLOWED_ORIGINS",
-        "https://yourdomain.com,http://localhost:3000,http://127.0.0.1:8000",
+        "https://invoicerepair.com,http://localhost:3000,http://127.0.0.1:8000",
     ).split(",")
     if origin.strip()
 }
@@ -29,7 +29,7 @@ ALLOWED_RETURN_ORIGINS = {
 
 class CreatePortalRequest(BaseModel):
     return_url: str = Field(
-        default="https://yourdomain.com/errors",
+        default="https://invoicerepair.com/errors",
         min_length=8,
         max_length=512,
     )

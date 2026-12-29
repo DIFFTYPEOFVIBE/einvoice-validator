@@ -30,8 +30,8 @@ def test_create_checkout_session_success(client: TestClient, monkeypatch: pytest
         "/v1/billing/checkout-session",
         json={
             "tier": "starter",
-            "success_url": "https://yourdomain.com/dashboard",
-            "cancel_url": "https://yourdomain.com/pricing",
+            "success_url": "https://invoicerepair.com/dashboard",
+            "cancel_url": "https://invoicerepair.com/pricing",
             "customer_email": "finance@corp.eu",
         },
     )
@@ -52,7 +52,7 @@ def test_create_checkout_session_disallowed_origin(client: TestClient, monkeypat
         json={
             "tier": "starter",
             "success_url": "https://malicious-site.com/steal-token",
-            "cancel_url": "https://yourdomain.com/pricing",
+            "cancel_url": "https://invoicerepair.com/pricing",
         },
     )
     assert res.status_code == 400
@@ -66,8 +66,8 @@ def test_create_checkout_session_stripe_not_configured(client: TestClient, monke
         "/v1/billing/checkout-session",
         json={
             "tier": "growth",
-            "success_url": "https://yourdomain.com/success",
-            "cancel_url": "https://yourdomain.com/cancel",
+            "success_url": "https://invoicerepair.com/success",
+            "cancel_url": "https://invoicerepair.com/cancel",
         },
     )
     assert res.status_code == 503
@@ -88,8 +88,8 @@ def test_create_checkout_appends_session_id_template(client: TestClient, monkeyp
         "/v1/billing/checkout-session",
         json={
             "tier": "growth",
-            "success_url": "https://yourdomain.com/welcome",
-            "cancel_url": "https://yourdomain.com/cancel",
+            "success_url": "https://invoicerepair.com/welcome",
+            "cancel_url": "https://invoicerepair.com/cancel",
         },
     )
     assert res.status_code == 201

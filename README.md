@@ -1,6 +1,6 @@
-# E-Invoice Validator & Repair Engine
+# InvoiceRepair — EU E-Invoice Validator & Auto-Repair Engine
 
-High-performance, hardened EU e-invoice validator, auto-repair engine, programmatic SEO knowledge hub, and Stripe billing service supporting **EN 16931**, **Peppol BIS 3.0**, and **XRechnung (UBL / CII)**.
+High-performance, hardened EU e-invoice validator, auto-repair engine, programmatic SEO knowledge hub, and Stripe billing service supporting **EN 16931**, **Peppol BIS 3.0**, and **XRechnung (UBL / CII)**. Live at [invoicerepair.com](https://invoicerepair.com).
 
 ## Core Capabilities
 

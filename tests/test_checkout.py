@@ -12,7 +12,7 @@ def _client(monkeypatch) -> TestClient:
         AsyncMock(return_value=MagicMock(tier="public", rpm=10, allow_autofix=True)),
     )
     monkeypatch.setattr(checkout_mod.stripe, "api_key", "sk_test_123")
-    monkeypatch.setattr(checkout_mod, "ALLOWED_RETURN_ORIGINS", {"https://yourdomain.com"})
+    monkeypatch.setattr(checkout_mod, "ALLOWED_RETURN_ORIGINS", {"https://invoicerepair.com"})
     monkeypatch.setattr(
         checkout_mod,
         "TIER_CONFIG",
@@ -40,8 +40,8 @@ def test_creates_checkout_session_with_session_id_placeholder(monkeypatch) -> No
         "/v1/billing/checkout-session",
         json={
             "tier": "growth",
-            "success_url": "https://yourdomain.com/billing/success",
-            "cancel_url": "https://yourdomain.com/errors",
+            "success_url": "https://invoicerepair.com/billing/success",
+            "cancel_url": "https://invoicerepair.com/errors",
             "customer_email": "ap@example.com",
         },
     )
@@ -65,7 +65,7 @@ def test_rejects_disallowed_redirect_origin(monkeypatch) -> None:
         json={
             "tier": "starter",
             "success_url": "https://evil.example.com/steal",
-            "cancel_url": "https://yourdomain.com/errors",
+            "cancel_url": "https://invoicerepair.com/errors",
         },
     )
     assert res.status_code == 400

@@ -183,7 +183,7 @@ def test_sitemap_entries_and_endpoint():
     res_robots = client.get("/robots.txt")
     assert res_robots.status_code == 200
     assert "User-agent: *" in res_robots.text
-    assert "Sitemap: https://yourdomain.com/sitemap.xml" in res_robots.text
+    assert "Sitemap: https://invoicerepair.com/sitemap.xml" in res_robots.text
 
 
 

@@ -233,8 +233,8 @@ def record_api_key_usage(api_key: str, autofix_used: bool = False) -> None:
 def create_checkout_session(
     tier: str,
     customer_email: str,
-    success_url: str = "https://yourdomain.com/dashboard?session_id={CHECKOUT_SESSION_ID}",
-    cancel_url: str = "https://yourdomain.com/pricing",
+    success_url: str = "https://invoicerepair.com/dashboard?session_id={CHECKOUT_SESSION_ID}",
+    cancel_url: str = "https://invoicerepair.com/pricing",
 ) -> Dict[str, Any]:
     """Creates a Stripe Checkout session for subscription tier upgrade."""
     plan = PLANS.get(tier, PLANS["starter"])
@@ -249,7 +249,7 @@ def create_checkout_session(
                     "price_data": {
                         "currency": "eur",
                         "product_data": {
-                            "name": f"E-Invoice Pre-Flight {plan.display_name}",
+                            "name": f"InvoiceRepair {plan.display_name}",
                             "description": f"{plan.monthly_quota} validations/mo with {plan.rpm_limit} RPM",
                         },
                         "unit_amount": plan.monthly_price_cents,

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 import uvicorn
 
 __version__ = "0.3.0"
-SITE_URL = "https://yourdomain.com"
+SITE_URL = "https://invoicerepair.com"
 
 from app.auth import KeyTier, close_redis, enforce_rate_limit
 from app.billing import billing_router, webhook_router
@@ -228,7 +228,7 @@ def render_error_page(request: Request, standard_slug: str, code_slug: str) -> H
         if matching_code:
             spec = RULES[matching_code]
             page = {
-                "title": f"{spec.standard} {matching_code} Error Fix | E-Invoice Validator",
+                "title": f"{spec.standard} {matching_code} Error Fix | InvoiceRepair",
                 "meta_description": f"How to resolve {spec.standard} {matching_code} validation error: {spec.summary}",
                 "h1": f"How to Fix {spec.standard} Error {matching_code}",
                 "url_path": url_path,
@@ -288,7 +288,7 @@ def errors_index(request: Request):
         request=request,
         name="errors_hub.html",
         context={
-            "page_title": "E-Invoicing Validation Error Codes | EN 16931, Peppol & XRechnung",
+            "page_title": "E-Invoicing Validation Error Codes | InvoiceRepair",
             "meta_description": "Browse active validation error codes, BT mappings, and live XML fix guides across EN 16931, Peppol BIS 3.0, and XRechnung.",
             "canonical_url": f"{SITE_URL}/errors",
             "h1": "E-Invoicing Validation Error Index",
@@ -312,7 +312,7 @@ def standard_errors_hub(request: Request, standard_slug: str):
         request=request,
         name="errors_hub.html",
         context={
-            "page_title": f"{active['display_name']} Error Codes & Fixes | E-Invoice Validator",
+            "page_title": f"{active['display_name']} Error Codes & Fixes | InvoiceRepair",
             "meta_description": f"All active {active['display_name']} validation rules, XML auto-fix flags, and step-by-step remediation guides.",
             "canonical_url": f"{SITE_URL}/errors/{standard_slug}",
             "h1": f"{active['display_name']} Validation Error Codes",
