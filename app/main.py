@@ -123,13 +123,12 @@ def validate_invoice(
     }
 
 
-@app.get("/", tags=["Health"])
 @app.get("/health", tags=["Health"])
 def health_check() -> Dict[str, Any]:
     """Service health and rule status check."""
     return {
         "status": "healthy",
-        "service": "einvoice-validator",
+        "service": "invoicerepair",
         "version": __version__,
         "rules_loaded": len(validator.get_rules()),
     }
@@ -280,6 +279,7 @@ def render_error_page(request: Request, standard_slug: str, code_slug: str) -> H
     )
 
 
+@app.get("/", response_class=HTMLResponse, tags=["SEO"])
 @app.get("/errors", response_class=HTMLResponse, tags=["SEO"])
 def errors_index(request: Request):
     standards = list_standards_with_counts()
@@ -288,14 +288,15 @@ def errors_index(request: Request):
         request=request,
         name="errors_hub.html",
         context={
-            "page_title": "E-Invoicing Validation Error Codes | InvoiceRepair",
-            "meta_description": "Browse active validation error codes, BT mappings, and live XML fix guides across EN 16931, Peppol BIS 3.0, and XRechnung.",
+            "page_title": "InvoiceRepair — EU E-Invoice Validator & Auto-Repair Engine",
+            "meta_description": "Validate and auto-repair EU e-invoices against EN 16931, Peppol BIS 3.0, and XRechnung. Browse active error codes, BT mappings, and live fix guides.",
             "canonical_url": f"{SITE_URL}/errors",
-            "h1": "E-Invoicing Validation Error Index",
+            "h1": "InvoiceRepair — E-Invoicing Validation Error Index",
             "standards": standards,
             "active_standard": None,
             "total_rules": sum(s["rule_count"] for s in standards),
             "rules": rules,
+            "sample_xml": DEFAULT_SAMPLE_XML,
         },
     )
 

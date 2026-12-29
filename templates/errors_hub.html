@@ -19,6 +19,14 @@
     .warn { background: #fef3c7; color: #92400e; }
     .fix { background: #d1fae5; color: #065f46; }
     .muted { color: #6b7280; font-size: 0.85rem; }
+    textarea { width: 100%; min-height: 180px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85rem; padding: 0.75rem; border: 1px solid #d1d5db; border-radius: 8px; box-sizing: border-box; }
+    button { background: #111827; color: #fff; border: none; padding: 0.65rem 1.2rem; border-radius: 8px; font-weight: 600; cursor: pointer; margin-top: 0.75rem; }
+    button:hover { background: #1f2937; }
+    pre { background: #111827; color: #f9fafb; padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: 0.82rem; }
+    .finding { padding: 0.6rem 0.8rem; border-radius: 6px; margin-top: 0.5rem; font-size: 0.9rem; }
+    .error { background: #fee2e2; color: #991b1b; }
+    .warning { background: #fef3c7; color: #92400e; }
+    .ok { background: #d1fae5; color: #065f46; }
   </style>
 </head>
 <body>
@@ -30,7 +38,22 @@
   <h1>{{ h1 }}</h1>
   <p>{{ meta_description }}</p>
 
-  <section class="standards" aria-label="E-invoicing standards">
+  <!-- Live Stateless XML Checker -->
+  <section class="card" style="margin: 1.5rem 0;">
+    <h2 style="margin-top:0;">Live Stateless Pre-Flight Checker</h2>
+    <p class="muted">Processed strictly in memory. Your invoice XML is never stored or logged.</p>
+    <textarea id="xml-input" spellcheck="false" placeholder="Paste your UBL or CII XML invoice here...">{{ sample_xml }}</textarea>
+    <div style="display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-top:0.75rem;">
+      <button id="run-check" type="button">Validate &amp; Auto-Fix XML</button>
+      <label class="muted">
+        <input type="checkbox" id="auto-fix" checked />
+        Apply deterministic auto-fixes
+      </label>
+    </div>
+    <div id="results" style="margin-top:1rem;"></div>
+  </section>
+
+  <h2>E-Invoicing Standards</h2>
     <a class="card" href="/errors">
       <strong>All Standards</strong>
       <div class="muted">{{ total_rules }} active rules</div>
@@ -78,6 +101,53 @@
       {% endfor %}
     </tbody>
   </table>
+
+  <script>
+    const btn = document.getElementById("run-check");
+    const resultsEl = document.getElementById("results");
+
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "Validating...";
+      resultsEl.innerHTML = "";
+
+      try {
+        const res = await fetch("/v1/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            xml: document.getElementById("xml-input").value,
+            auto_fix: document.getElementById("auto-fix").checked
+          })
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          resultsEl.innerHTML = `<div class="finding error">${data.detail || "Validation failed."}</div>`;
+          return;
+        }
+
+        const statusClass = data.valid ? "ok" : "error";
+        let html = `<div class="finding ${statusClass}"><strong>${data.valid ? "PASS" : "BLOCKED"}</strong> — Retained: <code>${data.retained}</code></div>`;
+
+        for (const f of data.findings || []) {
+          html += `<div class="finding ${f.severity}"><strong>${f.code}</strong>: ${f.message}<br><span class="muted">Fix: ${f.fix_hint}</span></div>`;
+        }
+
+        if (data.fixed_xml) {
+          const escaped = data.fixed_xml.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          html += `<h3>Fixed XML Output</h3><pre>${escaped}</pre>`;
+        }
+
+        resultsEl.innerHTML = html;
+      } catch (err) {
+        resultsEl.innerHTML = `<div class="finding error">Network error: ${err.message}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Validate & Auto-Fix XML";
+      }
+    });
+  </script>
 </body>
 </html>
 

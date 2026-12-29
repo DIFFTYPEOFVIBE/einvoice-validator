@@ -68,6 +68,7 @@ jobs:
           set -euo pipefail
 
           TARGET_NAME=$(jq -r '.name' "$RULESET_PATH")
+          # shellcheck disable=SC2016
           EXISTING_ID=$(
             gh api -H "Accept: application/vnd.github+json" "repos/${REPO}/rulesets" \
               --jq --arg name "$TARGET_NAME" '.[] | select(.name == $name) | .id' | head -n 1

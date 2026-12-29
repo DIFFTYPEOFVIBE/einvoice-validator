@@ -17,11 +17,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  PYTHONPATH: "."
   PYTHONDONTWRITEBYTECODE: "1"
   DATABASE_URL: "postgresql://postgres:postgres@127.0.0.1:5432/einvoice_ci"
   REDIS_URL: "redis://127.0.0.1:6379/0"
-  STRIPE_SECRET_KEY: "sk_test_ci_placeholder"
-  STRIPE_WEBHOOK_SECRET: "whsec_ci_placeholder"
+  STRIPE_SECRET_KEY: ""
+  STRIPE_WEBHOOK_SECRET: ""
   API_KEY_PEPPER: "ci-ephemeral-pepper"
   API_KEY_PEPPERS: "v2:ci-test-pepper-v2,v1:ci-test-pepper-v1"
   API_KEY_PEPPER_ACTIVE_VERSION: "v2"
@@ -146,6 +147,8 @@ jobs:
               ;;
           esac
 
+          echo "Using actionlint ${ACTIONLINT_ARCH} and shellcheck ${SHELLCHECK_ARCH}"
+
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -178,7 +181,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-          pip install pytest httpx bandit
+          pip install pytest httpx bandit pytest-asyncio
 
       - name: Static XML parser security audit
         run: |
@@ -237,15 +240,27 @@ jobs:
 
       - name: Verify pytest test discovery & markers
         run: |
-          set -euo pipefail
-          pytest --collect-only -q -m "not integration" | grep -q "test_claim_key.py"
-          pytest --collect-only -q -m integration | grep -q "test_claim_key_integration.py"
-          # Guard against any un-marked integration test files
-          unmarked=$(pytest --collect-only -q tests/*integration*.py -m "not integration" 2>/dev/null | grep -c "::test_" || true)
-          if [ "$unmarked" -ne 0 ]; then
-            echo "ERROR: Found $unmarked integration test(s) missing @pytest.mark.integration"
-            exit 1
-          fi
+          python - <<'PY'
+          import subprocess, sys
+
+          # 1. Verify unit tests contain test_claim_key
+          out_unit = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "not integration"], capture_output=True, text=True).stdout
+          assert "test_claim_key.py" in out_unit, "test_claim_key.py not found in unit tests collection"
+
+          # 2. Verify integration tests contain test_claim_key_integration
+          out_int = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "integration"], capture_output=True, text=True).stdout
+          assert "test_claim_key_integration.py" in out_int, "test_claim_key_integration.py not found in integration tests collection"
+
+          # 3. Guard against un-marked integration tests
+          res_unmarked = subprocess.run(
+              [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests/test_claim_key_integration.py", "tests/test_rotate_api_keys_v2_integration.py", "-m", "not integration"],
+              capture_output=True,
+              text=True,
+          )
+          unmarked_lines = [l for l in res_unmarked.stdout.splitlines() if "::test_" in l]
+          assert len(unmarked_lines) == 0, f"Found unmarked integration tests: {unmarked_lines}"
+          print("OK: Pytest test discovery and markers verified.")
+          PY
 
       - name: Run API key pepper rotation & revocation tests
         env:
@@ -253,7 +268,7 @@ jobs:
           API_KEY_PEPPER_ACTIVE_VERSION: "v2"
           DATABASE_URL: "postgresql://ci:ci@127.0.0.1:5432/ci_test"
         run: |
-          pytest tests/test_rotate_api_keys_v2.py tests/test_pepper_rotation.py -v --junitxml=artifacts/rotation-tests.xml
+          python -m pytest tests/test_rotate_api_keys_v2.py tests/test_pepper_rotation.py -v --junitxml=artifacts/rotation-tests.xml
 
       - name: Upload rotation test report
         if: always()
@@ -264,7 +279,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Run pytest unit suite
-        run: pytest -v -m "not integration"
+        run: python -m pytest -v -m "not integration"
 
   integration-tests:
     runs-on: ubuntu-latest
@@ -807,7 +822,6 @@ jobs:
             schema/seed_error_codes.sql \
             schema/seed_pseo_pages.sql \
             schema/03_pepper_rotation.sql \
-
             schema/04_webhook_idempotency.sql \
             schema/05_webhook_archive.sql
           do

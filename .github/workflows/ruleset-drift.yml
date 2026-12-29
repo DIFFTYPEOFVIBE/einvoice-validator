@@ -98,6 +98,8 @@ jobs:
               ;;
           esac
 
+          echo "Using actionlint ${ACTIONLINT_ARCH} and shellcheck ${SHELLCHECK_ARCH}"
+
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
 
