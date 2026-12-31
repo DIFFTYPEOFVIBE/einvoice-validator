@@ -6,6 +6,7 @@ import argparse
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 import json
+import os
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Union
@@ -19,6 +20,7 @@ import uvicorn
 
 __version__ = "0.3.0"
 SITE_URL = "https://invoicerepair.com"
+INDEXNOW_KEY = os.environ.get("INDEXNOW_KEY", "4f8a2c1e9b7d5f3a0c6e8b1d4f2a7c9e")
 
 from app.auth import KeyTier, close_redis, enforce_rate_limit
 from app.billing import billing_router, webhook_router
@@ -453,6 +455,29 @@ def robots_txt() -> PlainTextResponse:
         media_type="text/plain; charset=utf-8",
         headers={"Cache-Control": "public, max-age=3600"},
     )
+
+
+@app.get(f"/{INDEXNOW_KEY}.txt", response_class=PlainTextResponse, tags=["SEO"])
+@app.get("/indexnow-key.txt", response_class=PlainTextResponse, tags=["SEO"])
+def indexnow_key_endpoint() -> PlainTextResponse:
+    """Serves the IndexNow key verification file for Bing, Yandex, and other search engines."""
+    return PlainTextResponse(
+        content=INDEXNOW_KEY,
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.get("/{key_name}.txt", response_class=PlainTextResponse, tags=["SEO"])
+def indexnow_dynamic_key_endpoint(key_name: str) -> PlainTextResponse:
+    """Dynamic fallback for IndexNow key verification if key changed in runtime environment."""
+    if key_name in (INDEXNOW_KEY, "indexnow-key"):
+        return PlainTextResponse(
+            content=INDEXNOW_KEY,
+            media_type="text/plain; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    raise HTTPException(status_code=404, detail="Key file not found")
 
 
 def _format_lastmod(value: object) -> str:
