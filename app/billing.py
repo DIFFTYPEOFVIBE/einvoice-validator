@@ -79,6 +79,7 @@ class BillingPlan:
 
 PLANS: Dict[str, BillingPlan] = {
     "free": BillingPlan("free", "Free Community", 0, 100, 10, False),
+    "emergency": BillingPlan("emergency", "Emergency 24-Hour Pass", 2900, 500, 120, True),
     "starter": BillingPlan("starter", "Starter Pre-Flight", 4900, 2500, 120, True),
     "growth": BillingPlan("growth", "Growth Automated", 19900, 25000, 600, True),
     "enterprise": BillingPlan("enterprise", "Enterprise Custom", 49900, 250000, 3000, True),
@@ -238,26 +239,25 @@ def create_checkout_session(
 ) -> Dict[str, Any]:
     """Creates a Stripe Checkout session for subscription tier upgrade."""
     plan = PLANS.get(tier, PLANS["starter"])
+    is_one_time = plan.tier == "emergency"
 
     if stripe and STRIPE_SECRET_KEY:
+        price_data = {
+            "currency": "eur",
+            "product_data": {
+                "name": f"InvoiceRepair {plan.display_name}",
+                "description": f"{plan.monthly_quota} validations with {plan.rpm_limit} RPM",
+            },
+            "unit_amount": plan.monthly_price_cents,
+        }
+        if not is_one_time:
+            price_data["recurring"] = {"interval": "month"}
+
         session = stripe.checkout.Session.create(
             payment_method_types=["card"],
-            mode="subscription",
+            mode="payment" if is_one_time else "subscription",
             customer_email=customer_email,
-            line_items=[
-                {
-                    "price_data": {
-                        "currency": "eur",
-                        "product_data": {
-                            "name": f"InvoiceRepair {plan.display_name}",
-                            "description": f"{plan.monthly_quota} validations/mo with {plan.rpm_limit} RPM",
-                        },
-                        "unit_amount": plan.monthly_price_cents,
-                        "recurring": {"interval": "month"},
-                    },
-                    "quantity": 1,
-                }
-            ],
+            line_items=[{"price_data": price_data, "quantity": 1}],
             metadata={"tier": plan.tier, "customer_email": customer_email},
             success_url=success_url,
             cancel_url=cancel_url,
