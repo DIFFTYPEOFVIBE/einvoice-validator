@@ -126,3 +126,16 @@ def test_flagship_deepened_rules_render_correctly():
     assert "BR-DE-12" in res_de12.text
     assert "ElectronicMail" in res_de12.text
 
+    # 4. Factur-X FX-PROFILE-MIN
+    res_fx = client.get("/errors/factur-x/fx-profile-min-fix")
+    assert res_fx.status_code == 200
+    assert "FX-PROFILE-MIN" in res_fx.text
+    assert "MINIMUM" in res_fx.text or "basic" in res_fx.text
+
+    # 5. Polish KSeF KSEF-P-18A (Split payment MPP)
+    res_ksef = client.get("/errors/ksef/ksef-p-18a-fix")
+    assert res_ksef.status_code == 200
+    assert "KSEF-P-18A" in res_ksef.text
+    assert "P_18A" in res_ksef.text
+
+

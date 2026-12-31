@@ -128,6 +128,41 @@ RULES: dict[str, RuleSpec] = {
         summary="XRechnung Leitweg-ID format invalid: must contain valid German state prefix and checksum.",
         fix_hint="Ensure BuyerReference Leitweg-ID matches the German federal format: StatePrefix-SubUnit-CheckDigit.",
     ),
+    "FX-PROFILE-MIN": RuleSpec(
+        code="FX-PROFILE-MIN",
+        standard="Factur-X",
+        severity="error",
+        summary="Factur-X profile mismatch: Document contains line items while declared profile is MINIMUM or BASIC WL.",
+        fix_hint="Upgrade declared profile to urn:factur-x.eu:1p0:basic or remove line items.",
+    ),
+    "FX-SIRET-CHORUS": RuleSpec(
+        code="FX-SIRET-CHORUS",
+        standard="Factur-X",
+        severity="error",
+        summary="Chorus Pro public entity validation error: Buyer SIRET must contain 14 digits with valid Luhn checksum.",
+        fix_hint="Ensure buyer public administration identifier is populated with a certified 14-digit SIRET number.",
+    ),
+    "FX-TVA-INTRA": RuleSpec(
+        code="FX-TVA-INTRA",
+        standard="Factur-X",
+        severity="error",
+        summary="French intra-community VAT number format invalid: Must follow FR + 2 key digits + 9 SIREN digits.",
+        fix_hint="Calculate French VAT key: (12 + 3 * (SIREN % 97)) % 97 and format as FR[key][SIREN].",
+    ),
+    "KSEF-P-18A": RuleSpec(
+        code="KSEF-P-18A",
+        standard="KSeF",
+        severity="error",
+        summary="KSeF mandatory split payment mechanism: Flag P_18A required when gross total exceeds 15,000 PLN with Annex 15 goods.",
+        fix_hint="Set <P_18A>1</P_18A> to indicate mandatory Polish Split Payment Mechanism (MPP).",
+    ),
+    "KSEF-KOR-NR-KSEF": RuleSpec(
+        code="KSEF-KOR-NR-KSEF",
+        standard="KSeF",
+        severity="error",
+        summary="KSeF corrective reference error: Original invoice 35-character KSeF platform number format is invalid.",
+        fix_hint="Verify 35-character alphanumeric KSeF reference structure: 10-digit NIP + 8-digit date + 6-char hex + 6-char hex + 2-char check digits.",
+    ),
 }
 
 
