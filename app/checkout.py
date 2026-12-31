@@ -22,6 +22,12 @@ TIER_CONFIG: dict[str, tuple[str, int]] = {
     "enterprise": (os.environ.get("STRIPE_PRICE_ENTERPRISE", "price_enterprise"), 3000),
 }
 
+TIER_ANNUAL_CONFIG: dict[str, tuple[str, int]] = {
+    "starter": (os.environ.get("STRIPE_PRICE_STARTER_ANNUAL", "price_starter_annual"), 120),
+    "growth": (os.environ.get("STRIPE_PRICE_GROWTH_ANNUAL", "price_growth_annual"), 600),
+    "enterprise": (os.environ.get("STRIPE_PRICE_ENTERPRISE_ANNUAL", "price_enterprise_annual"), 3000),
+}
+
 ALLOWED_RETURN_ORIGINS = {
     origin.strip().rstrip("/")
     for origin in os.environ.get(
@@ -34,6 +40,7 @@ ALLOWED_RETURN_ORIGINS = {
 
 class CreateCheckoutRequest(BaseModel):
     tier: Literal["starter", "growth", "emergency", "enterprise"]
+    billing_cycle: Literal["monthly", "annual"] = "monthly"
     success_url: str = Field(..., min_length=8, max_length=512)
     cancel_url: str = Field(..., min_length=8, max_length=512)
     customer_email: EmailStr | None = None
@@ -93,7 +100,13 @@ async def create_checkout_session(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Stripe not configured.")
 
     tier_cfg = _get_active_tier_config()
-    price_id, rpm_limit = tier_cfg[payload.tier]
+    is_annual = payload.billing_cycle == "annual" and payload.tier in TIER_ANNUAL_CONFIG
+    if is_annual:
+        annual_cfg = getattr(mod_chk, "TIER_ANNUAL_CONFIG", TIER_ANNUAL_CONFIG)
+        price_id, rpm_limit = annual_cfg[payload.tier]
+    else:
+        price_id, rpm_limit = tier_cfg[payload.tier]
+
     if not price_id:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Tier price not configured.")
 
@@ -114,6 +127,7 @@ async def create_checkout_session(
         "allow_promotion_codes": True,
         "metadata": {
             "tier": payload.tier,
+            "billing_cycle": payload.billing_cycle,
             "rpm_limit": str(rpm_limit),
         },
     }
@@ -121,6 +135,7 @@ async def create_checkout_session(
         params["subscription_data"] = {
             "metadata": {
                 "tier": payload.tier,
+                "billing_cycle": payload.billing_cycle,
                 "rpm_limit": str(rpm_limit),
             }
         }
