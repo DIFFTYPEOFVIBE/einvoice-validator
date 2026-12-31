@@ -78,6 +78,90 @@ def get_pseo_page(standard_slug: str, code_slug: str) -> dict | None:
         return _fallback_rule_page(standard_slug, code_slug)
 
 
+def get_related_pseo_pages(standard_slug: str, current_code: str, limit: int = 6) -> list[dict]:
+    """Fetches sibling published error guides for the same standard, falling back to cross-standard guides."""
+    if not DATABASE_URL:
+        all_rules = []
+        for code, spec in RULES.items():
+            if code != current_code:
+                std_slug = "peppol-bis-3" if "PEPPOL" in code else "en16931"
+                std_name = "Peppol BIS 3.0" if "PEPPOL" in code else "EN 16931"
+                all_rules.append({
+                    "code": code,
+                    "severity": spec.severity,
+                    "auto_fixable": code in ("BR-CO-15", "PEPPOL-EN16931-R003"),
+                    "summary": spec.summary,
+                    "url_path": f"/errors/{std_slug}/{code.lower().replace('_', '-')}-fix",
+                    "standard_slug": std_slug,
+                    "standard_name": std_name,
+                })
+        return all_rules[:limit]
+
+    query_siblings = """
+        SELECT
+            ec.code,
+            ec.severity,
+            ec.auto_fixable,
+            ec.summary,
+            p.url_path,
+            st.slug AS standard_slug,
+            st.display_name AS standard_name
+        FROM pseo_pages p
+        JOIN error_codes ec ON ec.id = p.error_code_id
+        JOIN standards st ON st.id = ec.standard_id
+        WHERE st.slug = %s
+          AND ec.code != %s
+          AND p.status = 'published'
+        ORDER BY ec.code ASC
+        LIMIT %s;
+    """
+    try:
+        with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=5) as conn:
+            with conn.cursor() as cur:
+                cur.execute(query_siblings, (standard_slug, current_code, limit))
+                siblings = cur.fetchall() or []
+                if len(siblings) < limit:
+                    needed = limit - len(siblings)
+                    exclude_codes = [r["code"] for r in siblings] + [current_code]
+                    query_fill = """
+                        SELECT
+                            ec.code,
+                            ec.severity,
+                            ec.auto_fixable,
+                            ec.summary,
+                            p.url_path,
+                            st.slug AS standard_slug,
+                            st.display_name AS standard_name
+                        FROM pseo_pages p
+                        JOIN error_codes ec ON ec.id = p.error_code_id
+                        JOIN standards st ON st.id = ec.standard_id
+                        WHERE NOT (ec.code = ANY(%s))
+                          AND p.status = 'published'
+                        ORDER BY ec.id ASC
+                        LIMIT %s;
+                    """
+                    cur.execute(query_fill, (exclude_codes, needed))
+                    fill_rows = cur.fetchall() or []
+                    siblings.extend(fill_rows)
+                return siblings
+    except Exception:
+        all_rules = []
+        for code, spec in RULES.items():
+            if code != current_code:
+                std_slug = "peppol-bis-3" if "PEPPOL" in code else "en16931"
+                std_name = "Peppol BIS 3.0" if "PEPPOL" in code else "EN 16931"
+                all_rules.append({
+                    "code": code,
+                    "severity": spec.severity,
+                    "auto_fixable": code in ("BR-CO-15", "PEPPOL-EN16931-R003"),
+                    "summary": spec.summary,
+                    "url_path": f"/errors/{std_slug}/{code.lower().replace('_', '-')}-fix",
+                    "standard_slug": std_slug,
+                    "standard_name": std_name,
+                })
+        return all_rules[:limit]
+
+
 _db_disabled = False
 
 

@@ -31,6 +31,7 @@ from app.validator import (
 from app.db import (
     get_hub_pages,
     get_pseo_page,
+    get_related_pseo_pages,
     list_error_codes_for_hub,
     list_published_sitemap_entries,
     list_standard_hub_lastmod,
@@ -129,6 +130,7 @@ __all__ = [
     "validate_and_fix_ubl_xml",
     "Rule",
     "get_pseo_page",
+    "get_related_pseo_pages",
     "record_rule_hit",
     "RuleCategory",
     "RuleSeverity",

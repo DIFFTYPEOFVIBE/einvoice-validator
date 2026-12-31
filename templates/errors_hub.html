@@ -6,11 +6,29 @@
   <title>{{ page_title }}</title>
   <meta name="description" content="{{ meta_description }}" />
   <link rel="canonical" href="{{ canonical_url }}" />
+  {% if structured_ld_json %}
+  <script type="application/ld+json">{{ structured_ld_json | safe }}</script>
+  {% endif %}
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 1040px; margin: 2rem auto; padding: 0 1rem; color: #111827; line-height: 1.55; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 1040px; margin: 0 auto; padding: 0 1.25rem 3rem; color: #111827; line-height: 1.55; background: #fff; }
+    a { color: #2563eb; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .site-header { display: flex; align-items: center; justify-content: space-between; padding: 1.25rem 0; border-bottom: 1px solid #e5e7eb; margin-bottom: 1.5rem; }
+    .site-brand { font-size: 1.2rem; font-weight: 700; color: #111827; }
+    .site-nav { display: flex; gap: 1.25rem; font-size: 0.9rem; align-items: center; }
+    .site-nav a { color: #4b5563; }
+    .site-nav a:hover { color: #111827; }
+    .site-nav .btn-claim { background: #111827; color: #fff; padding: 0.35rem 0.8rem; border-radius: 6px; font-weight: 600; }
+    .site-nav .btn-claim:hover { background: #1f2937; text-decoration: none; }
+    .breadcrumbs { font-size: 0.85rem; color: #6b7280; margin-bottom: 1.25rem; }
+    .breadcrumbs a { color: #4b5563; }
+    .breadcrumbs .sep { margin: 0 0.4rem; color: #9ca3af; }
+    .breadcrumbs .current { color: #111827; font-weight: 600; }
     .standards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin: 1.5rem 0; }
-    .card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 1rem; text-decoration: none; color: inherit; background: #f9fafb; }
-    .card:hover { border-color: #111827; }
+    .card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 1rem; text-decoration: none; color: inherit; background: #f9fafb; transition: border-color 0.15s, box-shadow 0.15s; }
+    .card:hover { border-color: #2563eb; box-shadow: 0 2px 6px rgba(0,0,0,0.06); text-decoration: none; }
+    .card-active { border-color: #2563eb; background: #eff6ff; }
     table { width: 100%; border-collapse: collapse; margin-top: 1.25rem; font-size: 0.92rem; }
     th, td { text-align: left; padding: 0.65rem 0.75rem; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
     th { background: #f3f4f6; font-weight: 600; }
@@ -27,12 +45,31 @@
     .error { background: #fee2e2; color: #991b1b; }
     .warning { background: #fef3c7; color: #92400e; }
     .ok { background: #d1fae5; color: #065f46; }
+    .site-footer { border-top: 1px solid #e5e7eb; margin-top: 3.5rem; padding-top: 1.5rem; font-size: 0.85rem; color: #6b7280; }
+    .site-footer-inner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
   </style>
 </head>
 <body>
-  <nav class="muted">
-    <a href="/errors">All Standards</a>
-    {% if active_standard %} / <span>{{ active_standard.display_name }}</span>{% endif %}
+  <header class="site-header">
+    <a href="/" class="site-brand">InvoiceRepair</a>
+    <nav class="site-nav">
+      <a href="/errors">All Standards</a>
+      {% if active_standard %}<a href="/errors/{{ active_standard.slug }}" style="font-weight:600; color:#111827;">{{ active_standard.display_name }}</a>{% endif %}
+      <a href="/docs" target="_blank">API Docs</a>
+      <a href="/billing/claim" class="btn-claim">Claim Key</a>
+    </nav>
+  </header>
+
+  <nav aria-label="Breadcrumb" class="breadcrumbs">
+    <a href="/">Home</a>
+    <span class="sep">/</span>
+    {% if active_standard %}
+      <a href="/errors">Standards Directory</a>
+      <span class="sep">/</span>
+      <span class="current">{{ active_standard.display_name }}</span>
+    {% else %}
+      <span class="current">All Standards &amp; Validation Rules</span>
+    {% endif %}
   </nav>
 
   <h1>{{ h1 }}</h1>
@@ -54,12 +91,22 @@
   </section>
 
   <h2>E-Invoicing Standards</h2>
+  {% if not active_standard %}
+  <div style="margin: 1.25rem 0 0.5rem;">
+    <input type="text" id="standard-search" placeholder="Quick filter 300+ standards by name or syntax..." style="width: 100%; max-width: 420px; padding: 0.55rem 0.85rem; border: 1px solid #d1d5db; border-radius: 8px; font-size: 0.9rem;" />
+  </div>
+  {% else %}
+  <div style="margin: 1rem 0;">
+    <a href="/errors" style="font-size: 0.9rem;">&larr; View all standards</a>
+  </div>
+  {% endif %}
+  <section class="standards">
     <a class="card" href="/errors">
       <strong>All Standards</strong>
       <div class="muted">{{ total_rules }} active rules</div>
     </a>
     {% for st in standards %}
-      <a class="card" href="/errors/{{ st.slug }}">
+      <a class="card {% if active_standard and active_standard.slug == st.slug %}card-active{% endif %}" href="/errors/{{ st.slug }}" data-name="{{ st.display_name|lower }} {{ st.slug }} {{ st.country_code or '' }}">
         <strong>{{ st.display_name }}</strong>
         <div class="muted">{{ st.rule_count }} active rules · {{ st.syntax_family }}</div>
       </a>
@@ -147,7 +194,34 @@
         btn.textContent = "Validate & Auto-Fix XML";
       }
     });
+
+    const searchInput = document.getElementById("standard-search");
+    if (searchInput) {
+      searchInput.addEventListener("input", (e) => {
+        const q = e.target.value.toLowerCase().trim();
+        document.querySelectorAll(".standards .card").forEach((c) => {
+          const name = c.getAttribute("data-name") || "";
+          if (!q || name.includes(q)) {
+            c.style.display = "";
+          } else {
+            c.style.display = "none";
+          }
+        });
+      });
+    }
   </script>
+
+  <footer class="site-footer">
+    <div class="site-footer-inner">
+      <span>&copy; InvoiceRepair — High-Performance E-Invoice Validation &amp; Remediation.</span>
+      <div>
+        <a href="/errors">Standards Directory</a> &middot;
+        <a href="/sitemap.xml">Sitemap</a> &middot;
+        <a href="/docs">API Reference</a> &middot;
+        <a href="https://invoicerepair.com">Home</a>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>
 

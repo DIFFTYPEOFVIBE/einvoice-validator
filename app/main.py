@@ -32,6 +32,7 @@ from app.robots_middleware import PrivateRouteNoIndexMiddleware
 from app.db import (
     get_hub_pages,
     get_pseo_page,
+    get_related_pseo_pages,
     list_error_codes_for_hub,
     list_published_sitemap_entries,
     list_standard_hub_lastmod,
@@ -250,23 +251,84 @@ def render_error_page(request: Request, standard_slug: str, code_slug: str) -> H
         else:
             raise HTTPException(status_code=404, detail="Error fix page not found")
 
+    std_slug = page.get("standard_slug") or standard_slug
+    std_name = page.get("standard_name") or standard_slug.upper()
+    canonical_url = f"{SITE_URL}{page['url_path']}"
+
     faq_list = page.get("faq_json") or []
     if isinstance(faq_list, str):
         faq_list = json.loads(faq_list)
     page["faq_json"] = faq_list
 
+    faq_entities = [
+        {
+            "@type": "Question",
+            "name": item["question"] if "question" in item else item.get("q"),
+            "acceptedAnswer": {"@type": "Answer", "text": item["answer"] if "answer" in item else item.get("a")},
+        }
+        for item in faq_list
+    ]
+
     faq_ld = {
-        "@context": "https://schema.org",
         "@type": "FAQPage",
-        "mainEntity": [
+        "mainEntity": faq_entities,
+    }
+
+    breadcrumb_ld = {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
             {
-                "@type": "Question",
-                "name": item["question"] if "question" in item else item.get("q"),
-                "acceptedAnswer": {"@type": "Answer", "text": item["answer"] if "answer" in item else item.get("a")},
-            }
-            for item in faq_list
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Home",
+                "item": f"{SITE_URL}/",
+            },
+            {
+                "@type": "ListItem",
+                "position": 2,
+                "name": "Validation Error Guides",
+                "item": f"{SITE_URL}/errors",
+            },
+            {
+                "@type": "ListItem",
+                "position": 3,
+                "name": f"{std_name} Hub",
+                "item": f"{SITE_URL}/errors/{std_slug}",
+            },
+            {
+                "@type": "ListItem",
+                "position": 4,
+                "name": f"{page['code']} Resolution Guide",
+                "item": canonical_url,
+            },
         ],
     }
+
+    tech_article_ld = {
+        "@type": "TechArticle",
+        "headline": page.get("title") or f"How to Fix {std_name} Error {page['code']}",
+        "description": page.get("meta_description") or f"Resolution guide for {page['code']}",
+        "url": canonical_url,
+        "articleSection": f"{std_name} E-Invoicing Compliance",
+        "inLanguage": "en",
+        "proficiencyLevel": "Expert",
+        "publisher": {
+            "@type": "Organization",
+            "name": "InvoiceRepair",
+            "url": SITE_URL,
+        },
+    }
+
+    structured_ld = {
+        "@context": "https://schema.org",
+        "@graph": [
+            breadcrumb_ld,
+            tech_article_ld,
+            faq_ld,
+        ],
+    }
+
+    related_rules = get_related_pseo_pages(std_slug, page["code"], limit=6)
 
     return templates.TemplateResponse(
         request=request,
@@ -274,7 +336,10 @@ def render_error_page(request: Request, standard_slug: str, code_slug: str) -> H
         context={
             "page": page,
             "sample_xml": page.get("sample_bad_xml") or DEFAULT_SAMPLE_XML,
-            "faq_ld_json": json.dumps(faq_ld),
+            "canonical_url": canonical_url,
+            "related_rules": related_rules,
+            "structured_ld_json": json.dumps(structured_ld),
+            "faq_ld_json": json.dumps({"@context": "https://schema.org", **faq_ld}),
         },
     )
 
@@ -284,19 +349,41 @@ def render_error_page(request: Request, standard_slug: str, code_slug: str) -> H
 def errors_index(request: Request):
     standards = list_standards_with_counts()
     rules = list_error_codes_for_hub(standard_slug=None)
+    canonical_url = f"{SITE_URL}/errors"
+
+    structured_ld = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{SITE_URL}/"},
+                    {"@type": "ListItem", "position": 2, "name": "Validation Error Guides", "item": canonical_url},
+                ],
+            },
+            {
+                "@type": "CollectionPage",
+                "name": "InvoiceRepair — E-Invoicing Validation Error Index",
+                "description": "Validate and auto-repair EU e-invoices against EN 16931, Peppol BIS 3.0, and XRechnung. Browse active error codes, BT mappings, and live fix guides.",
+                "url": canonical_url,
+            },
+        ],
+    }
+
     return templates.TemplateResponse(
         request=request,
         name="errors_hub.html",
         context={
             "page_title": "InvoiceRepair — EU E-Invoice Validator & Auto-Repair Engine",
             "meta_description": "Validate and auto-repair EU e-invoices against EN 16931, Peppol BIS 3.0, and XRechnung. Browse active error codes, BT mappings, and live fix guides.",
-            "canonical_url": f"{SITE_URL}/errors",
+            "canonical_url": canonical_url,
             "h1": "InvoiceRepair — E-Invoicing Validation Error Index",
             "standards": standards,
             "active_standard": None,
             "total_rules": sum(s["rule_count"] for s in standards),
             "rules": rules,
             "sample_xml": DEFAULT_SAMPLE_XML,
+            "structured_ld_json": json.dumps(structured_ld),
         },
     )
 
@@ -309,18 +396,41 @@ def standard_errors_hub(request: Request, standard_slug: str):
         raise HTTPException(status_code=404, detail="Standard not found")
 
     rules = list_error_codes_for_hub(standard_slug=standard_slug)
+    canonical_url = f"{SITE_URL}/errors/{standard_slug}"
+
+    structured_ld = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "Home", "item": f"{SITE_URL}/"},
+                    {"@type": "ListItem", "position": 2, "name": "Validation Error Guides", "item": f"{SITE_URL}/errors"},
+                    {"@type": "ListItem", "position": 3, "name": active["display_name"], "item": canonical_url},
+                ],
+            },
+            {
+                "@type": "CollectionPage",
+                "name": f"{active['display_name']} Error Codes & Fixes | InvoiceRepair",
+                "description": f"All active {active['display_name']} validation rules, XML auto-fix flags, and step-by-step remediation guides.",
+                "url": canonical_url,
+            },
+        ],
+    }
+
     return templates.TemplateResponse(
         request=request,
         name="errors_hub.html",
         context={
             "page_title": f"{active['display_name']} Error Codes & Fixes | InvoiceRepair",
             "meta_description": f"All active {active['display_name']} validation rules, XML auto-fix flags, and step-by-step remediation guides.",
-            "canonical_url": f"{SITE_URL}/errors/{standard_slug}",
+            "canonical_url": canonical_url,
             "h1": f"{active['display_name']} Validation Error Codes",
             "standards": standards,
             "active_standard": active,
             "total_rules": active["rule_count"],
             "rules": rules,
+            "structured_ld_json": json.dumps(structured_ld),
         },
     )
 
