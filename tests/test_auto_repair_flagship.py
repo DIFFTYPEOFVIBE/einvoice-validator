@@ -118,3 +118,57 @@ def test_auto_repair_xrechnung_customization_id():
     assert res.valid is True
     assert any(f.code == "XR-03" and f.auto_fixed is True for f in res.findings)
     assert "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0" in res.fixed_xml
+
+
+def test_auto_repair_facturx_cii():
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
+                          xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
+                          xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">
+  <rsm:ExchangedDocumentContext>
+    <ram:GuidelineSpecifiedDocumentContextParameter>
+      <ram:ID>urn:factur-x.eu:1p0:minimum</ram:ID>
+    </ram:GuidelineSpecifiedDocumentContextParameter>
+  </rsm:ExchangedDocumentContext>
+  <rsm:ExchangedDocument>
+    <ram:ID>FX-TEST-001</ram:ID>
+  </rsm:ExchangedDocument>
+  <rsm:SupplyChainTradeTransaction>
+    <ram:IncludedSupplyChainTradeLineItem>
+      <ram:AssociatedDocumentLineDocument>
+        <ram:LineID>1</ram:LineID>
+      </ram:AssociatedDocumentLineDocument>
+    </ram:IncludedSupplyChainTradeLineItem>
+    <ram:ApplicableHeaderTradeAgreement>
+      <ram:BuyerReference>PO-12345</ram:BuyerReference>
+      <ram:SellerTradeParty>
+        <ram:PostalTradeAddress>
+          <ram:CountryID>GERMANY</ram:CountryID>
+        </ram:PostalTradeAddress>
+      </ram:SellerTradeParty>
+      <ram:BuyerTradeParty>
+        <ram:PostalTradeAddress>
+          <ram:CountryID>FRANCE</ram:CountryID>
+        </ram:PostalTradeAddress>
+      </ram:BuyerTradeParty>
+    </ram:ApplicableHeaderTradeAgreement>
+    <ram:ApplicableHeaderTradeSettlement>
+      <ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+        <ram:TaxBasisTotalAmount>100.00</ram:TaxBasisTotalAmount>
+        <ram:TaxTotalAmount>19.00</ram:TaxTotalAmount>
+        <ram:GrandTotalAmount>119.00</ram:GrandTotalAmount>
+      </ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+    </ram:ApplicableHeaderTradeSettlement>
+  </rsm:SupplyChainTradeTransaction>
+</rsm:CrossIndustryInvoice>"""
+
+    res = validate_and_fix_invoice_xml(xml, profile="auto", auto_fix=True)
+    assert res.format == "CII"
+    assert res.valid is True
+    assert any(f.code == "FX-PROFILE-MIN" and f.auto_fixed for f in res.findings)
+    assert any(f.code == "BR-11" and f.auto_fixed for f in res.findings)
+    assert any(f.code == "BR-12" and f.auto_fixed for f in res.findings)
+    assert "urn:factur-x.eu:1p0:basic" in res.fixed_xml
+    assert "<ram:CountryID>DE</ram:CountryID>" in res.fixed_xml
+    assert "<ram:CountryID>FR</ram:CountryID>" in res.fixed_xml
+

@@ -122,6 +122,19 @@
   </section>
 
   <!-- Related Rules Section (Internal Cross-Linking) -->
+  <!-- API Integration Snippet -->
+  <section class="card" style="margin-top: 2rem; background: #f8fafc; border-color: #cbd5e1;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+      <h2 style="margin:0; font-size:1.15rem;">Automate with Pre-Flight API</h2>
+      <a href="/docs" target="_blank" style="font-size:0.85rem; font-weight:600;">OpenAPI Reference &rarr;</a>
+    </div>
+    <p class="muted" style="margin:0.4rem 0 0.8rem;">Integrate deterministic validation and auto-repair directly into your billing pipeline:</p>
+    <pre><code>curl -X POST https://invoicerepair.com/v1/validate \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer &lt;YOUR_API_KEY&gt;" \
+  -d '{"xml": "&lt;Invoice ...&gt;&lt;/Invoice&gt;", "auto_fix": true}'</code></pre>
+  </section>
+
   {% if related_rules %}
   <section style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid #e5e7eb;">
     <h2>Related {{ page.standard_name }} Validation Rules</h2>
