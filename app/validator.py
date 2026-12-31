@@ -266,6 +266,76 @@ def validate_and_fix_invoice_xml(
                 )
             )
 
+        # Factur-X Profile mismatch check (FX-PROFILE-MIN)
+        guideline_nodes = root.xpath("./rsm:ExchangedDocumentContext/ram:GuidelineSpecifiedDocumentContextParameter/ram:ID", namespaces=CII_NS)
+        if guideline_nodes:
+            g_id = guideline_nodes[0].text.strip() if guideline_nodes[0].text else ""
+            line_items = root.xpath("./rsm:SupplyChainTradeTransaction/ram:IncludedSupplyChainTradeLineItem", namespaces=CII_NS)
+            if ("minimum" in g_id.lower() or "basicwl" in g_id.lower()) and len(line_items) > 0:
+                fixed = False
+                if auto_fix:
+                    guideline_nodes[0].text = "urn:factur-x.eu:1p0:basic"
+                    fixed = True
+                    mutated = True
+                spec_fx = RULES.get("FX-PROFILE-MIN")
+                findings.append(
+                    Finding(
+                        code="FX-PROFILE-MIN",
+                        standard="Factur-X",
+                        severity="warning" if fixed else "error",
+                        message=spec_fx.summary if spec_fx else "Document contains line items while declared profile is MINIMUM or BASIC WL.",
+                        fix_hint=spec_fx.fix_hint if spec_fx else "Upgrade declared profile to urn:factur-x.eu:1p0:basic.",
+                        auto_fixed=fixed,
+                    )
+                )
+
+        # CII Seller & Buyer country code format casting (BR-11, BR-12)
+        s_cc_nodes = root.xpath(".//ram:SellerTradeParty/ram:PostalTradeAddress/ram:CountryID", namespaces=CII_NS)
+        if s_cc_nodes:
+            s_cc = s_cc_nodes[0].text.strip() if s_cc_nodes[0].text else ""
+            s_cc_upper = s_cc.upper()
+            if len(s_cc) > 2 and s_cc_upper in COUNTRY_NAME_TO_ISO:
+                fixed = False
+                iso_code = COUNTRY_NAME_TO_ISO[s_cc_upper]
+                if auto_fix:
+                    s_cc_nodes[0].text = iso_code
+                    fixed = True
+                    mutated = True
+                spec_br11 = RULES.get("BR-11")
+                findings.append(
+                    Finding(
+                        code="BR-11",
+                        standard="EN16931",
+                        severity="warning" if fixed else "error",
+                        message=f"Seller country code '{s_cc}' is not ISO 3166-1 alpha-2.",
+                        fix_hint=f"Convert to 2-letter ISO code '{iso_code}'.",
+                        auto_fixed=fixed,
+                    )
+                )
+
+        b_cc_nodes = root.xpath(".//ram:BuyerTradeParty/ram:PostalTradeAddress/ram:CountryID", namespaces=CII_NS)
+        if b_cc_nodes:
+            b_cc = b_cc_nodes[0].text.strip() if b_cc_nodes[0].text else ""
+            b_cc_upper = b_cc.upper()
+            if len(b_cc) > 2 and b_cc_upper in COUNTRY_NAME_TO_ISO:
+                fixed = False
+                iso_code = COUNTRY_NAME_TO_ISO[b_cc_upper]
+                if auto_fix:
+                    b_cc_nodes[0].text = iso_code
+                    fixed = True
+                    mutated = True
+                spec_br12 = RULES.get("BR-12")
+                findings.append(
+                    Finding(
+                        code="BR-12",
+                        standard="EN16931",
+                        severity="warning" if fixed else "error",
+                        message=f"Buyer country code '{b_cc}' is not ISO 3166-1 alpha-2.",
+                        fix_hint=f"Convert to 2-letter ISO code '{iso_code}'.",
+                        auto_fixed=fixed,
+                    )
+                )
+
         if not buyer_ref:
             # Never auto-invent a Leitweg-ID for XRechnung; fail closed.
             code = "XR-11" if is_xr else "PEPPOL-EN16931-R003"
