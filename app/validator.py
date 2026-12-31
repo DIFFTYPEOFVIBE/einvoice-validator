@@ -40,6 +40,42 @@ XRECHNUNG_3_PROFILES = {
 
 NAMESPACES = UBL_NS
 
+VALID_UNCEFACT_1001 = {"380", "381", "384", "389"}
+
+COUNTRY_NAME_TO_ISO = {
+    "GERMANY": "DE",
+    "DEUTSCHLAND": "DE",
+    "FRANCE": "FR",
+    "ITALY": "IT",
+    "ITALIA": "IT",
+    "SPAIN": "ES",
+    "ESPANA": "ES",
+    "NETHERLANDS": "NL",
+    "NEDERLAND": "NL",
+    "BELGIUM": "BE",
+    "BELGIQUE": "BE",
+    "AUSTRIA": "AT",
+    "OSTERREICH": "AT",
+    "ÖSTERREICH": "AT",
+    "POLAND": "PL",
+    "POLSKA": "PL",
+    "UNITED KINGDOM": "GB",
+    "GREAT BRITAIN": "GB",
+    "UNITED STATES": "US",
+    "USA": "US",
+    "SWEDEN": "SE",
+    "SVERIGE": "SE",
+    "NORWAY": "NO",
+    "NORGE": "NO",
+    "DENMARK": "DK",
+    "DANMARK": "DK",
+    "FINLAND": "FI",
+    "SUOMI": "FI",
+    "SWITZERLAND": "CH",
+    "SCHWEIZ": "CH",
+    "SUISSE": "CH",
+}
+
 
 class Address(BaseModel):
     street: Optional[str] = None
@@ -275,20 +311,95 @@ def validate_and_fix_invoice_xml(
             spec = RULES["BR-01"]
             findings.append(Finding(spec.code, "EN16931", "error", spec.summary, spec.fix_hint))
 
+        type_nodes = root.xpath("./cbc:InvoiceTypeCode", namespaces=UBL_NS)
+        if type_nodes:
+            type_code = type_nodes[0].text.strip() if type_nodes[0].text else ""
+            if type_code not in VALID_UNCEFACT_1001:
+                fixed = False
+                if auto_fix:
+                    type_nodes[0].text = "380"
+                    fixed = True
+                    mutated = True
+                spec_br05 = RULES.get("BR-05")
+                findings.append(
+                    Finding(
+                        code="BR-05",
+                        standard="EN16931",
+                        severity="warning" if fixed else "error",
+                        message=spec_br05.summary if spec_br05 else "Invoice type code is not a recognized UN/CEFACT 1001 code.",
+                        fix_hint=spec_br05.fix_hint if spec_br05 else "Specify 380 for Commercial Invoice.",
+                        auto_fixed=fixed,
+                    )
+                )
+
         custom_nodes = root.xpath("./cbc:CustomizationID", namespaces=UBL_NS)
         custom_id = custom_nodes[0].text.strip() if custom_nodes and custom_nodes[0].text else ""
         is_xr = profile == "xrechnung" or "xrechnung" in custom_id.lower()
 
         if is_xr and custom_id not in XRECHNUNG_3_PROFILES:
+            fixed = False
+            if auto_fix and custom_nodes:
+                custom_nodes[0].text = "urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0"
+                fixed = True
+                mutated = True
             findings.append(
                 Finding(
-                    code="XR-01",
+                    code="XR-03" if fixed else "XR-01",
                     standard="XRECHNUNG",
-                    severity="error",
+                    severity="warning" if fixed else "error",
                     message="CustomizationID does not match an allowed XRechnung 3.0 UBL profile.",
                     fix_hint="Set cbc:CustomizationID to urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0.",
+                    auto_fixed=fixed,
                 )
             )
+
+        # Seller country code format casting (BR-11)
+        seller_country_nodes = root.xpath("./cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cac:Country/cbc:IdentificationCode", namespaces=UBL_NS)
+        if seller_country_nodes:
+            s_cc = seller_country_nodes[0].text.strip() if seller_country_nodes[0].text else ""
+            s_cc_upper = s_cc.upper()
+            if len(s_cc) > 2 and s_cc_upper in COUNTRY_NAME_TO_ISO:
+                fixed = False
+                iso_code = COUNTRY_NAME_TO_ISO[s_cc_upper]
+                if auto_fix:
+                    seller_country_nodes[0].text = iso_code
+                    fixed = True
+                    mutated = True
+                spec_br11 = RULES.get("BR-11")
+                findings.append(
+                    Finding(
+                        code="BR-11",
+                        standard="EN16931",
+                        severity="warning" if fixed else "error",
+                        message=f"Seller country code '{s_cc}' is not ISO 3166-1 alpha-2.",
+                        fix_hint=f"Convert to 2-letter ISO code '{iso_code}'.",
+                        auto_fixed=fixed,
+                    )
+                )
+
+        # Buyer country code format casting (BR-12)
+        buyer_country_nodes = root.xpath("./cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cac:Country/cbc:IdentificationCode", namespaces=UBL_NS)
+        if buyer_country_nodes:
+            b_cc = buyer_country_nodes[0].text.strip() if buyer_country_nodes[0].text else ""
+            b_cc_upper = b_cc.upper()
+            if len(b_cc) > 2 and b_cc_upper in COUNTRY_NAME_TO_ISO:
+                fixed = False
+                iso_code = COUNTRY_NAME_TO_ISO[b_cc_upper]
+                if auto_fix:
+                    buyer_country_nodes[0].text = iso_code
+                    fixed = True
+                    mutated = True
+                spec_br12 = RULES.get("BR-12")
+                findings.append(
+                    Finding(
+                        code="BR-12",
+                        standard="EN16931",
+                        severity="warning" if fixed else "error",
+                        message=f"Buyer country code '{b_cc}' is not ISO 3166-1 alpha-2.",
+                        fix_hint=f"Convert to 2-letter ISO code '{iso_code}'.",
+                        auto_fixed=fixed,
+                    )
+                )
 
         ref_nodes = root.xpath("./cbc:BuyerReference", namespaces=UBL_NS)
         buyer_ref = ref_nodes[0].text.strip() if ref_nodes and ref_nodes[0].text else ""
@@ -327,6 +438,30 @@ def validate_and_fix_invoice_xml(
         incl_nodes = root.xpath("./cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount", namespaces=UBL_NS)
         tax_incl = _decimal_or_none(incl_nodes[0].text if incl_nodes else None)
 
+        lmt_nodes = root.xpath("./cac:LegalMonetaryTotal", namespaces=UBL_NS)
+        if lmt_nodes and not incl_nodes and tax_excl is not None and tax_amt is not None:
+            expected = quantize_money(tax_excl + tax_amt)
+            fixed = False
+            if auto_fix:
+                curr_attr = lmt_nodes[0].xpath("./cbc:TaxExclusiveAmount/@currencyID", namespaces=UBL_NS)
+                curr_id = curr_attr[0] if curr_attr else "EUR"
+                elem = etree.SubElement(lmt_nodes[0], f"{{{UBL_NS['cbc']}}}TaxInclusiveAmount", currencyID=curr_id)
+                elem.text = f"{expected:.2f}"
+                fixed = True
+                mutated = True
+                tax_incl = expected
+            spec_br14 = RULES.get("BR-14")
+            findings.append(
+                Finding(
+                    code="BR-14",
+                    standard="EN16931",
+                    severity="warning" if fixed else "error",
+                    message=f"TaxInclusiveAmount is missing. Expected {expected:.2f}.",
+                    fix_hint=spec_br14.fix_hint if spec_br14 else "Populate TaxInclusiveAmount = TaxExclusiveAmount + TaxAmount.",
+                    auto_fixed=fixed,
+                )
+            )
+
         if tax_excl is not None and tax_amt is not None and incl_nodes:
             expected = quantize_money(tax_excl + tax_amt)
             if tax_incl != expected:
@@ -335,6 +470,7 @@ def validate_and_fix_invoice_xml(
                     incl_nodes[0].text = f"{expected:.2f}"
                     fixed = True
                     mutated = True
+                    tax_incl = expected
                 spec = RULES["BR-CO-15"]
                 findings.append(
                     Finding(
@@ -343,6 +479,27 @@ def validate_and_fix_invoice_xml(
                         severity="warning" if fixed else "error",
                         message=f"{spec.summary} Expected {expected:.2f}, got {tax_incl}.",
                         fix_hint=spec.fix_hint,
+                        auto_fixed=fixed,
+                    )
+                )
+
+        payable_nodes = root.xpath("./cac:LegalMonetaryTotal/cbc:PayableAmount", namespaces=UBL_NS)
+        if payable_nodes and tax_incl is not None:
+            pay_amt = _decimal_or_none(payable_nodes[0].text)
+            if pay_amt is not None and pay_amt != tax_incl:
+                fixed = False
+                if auto_fix:
+                    payable_nodes[0].text = f"{tax_incl:.2f}"
+                    fixed = True
+                    mutated = True
+                spec_br15 = RULES.get("BR-15")
+                findings.append(
+                    Finding(
+                        code="BR-15",
+                        standard="EN16931",
+                        severity="warning" if fixed else "error",
+                        message=f"PayableAmount ({pay_amt}) does not match TaxInclusiveAmount ({tax_incl}).",
+                        fix_hint=spec_br15.fix_hint if spec_br15 else "Populate PayableAmount = TaxInclusiveAmount.",
                         auto_fixed=fixed,
                     )
                 )
