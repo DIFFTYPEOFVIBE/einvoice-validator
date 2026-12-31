@@ -137,5 +137,17 @@ def test_flagship_deepened_rules_render_correctly():
     assert res_ksef.status_code == 200
     assert "KSEF-P-18A" in res_ksef.text
     assert "P_18A" in res_ksef.text
+    # 6. Batch 39 Walmart EDI WMT-810-PO
+    res_wmt = client.get("/errors/walmart-edi/wmt-810-po-fix")
+    assert res_wmt.status_code == 200
+    assert "WMT-810-PO" in res_wmt.text
+    assert "10 digits" in res_wmt.text
+
+    # 7. Batch 39 DHL Express EDI DHL-AWB-01
+    res_dhl = client.get("/errors/dhl-express-edi/dhl-awb-01-fix")
+    assert res_dhl.status_code == 200
+    assert "DHL-AWB-01" in res_dhl.text
+    assert "modulo-7" in res_dhl.text
+
 
 

@@ -163,6 +163,34 @@ RULES: dict[str, RuleSpec] = {
         summary="KSeF corrective reference error: Original invoice 35-character KSeF platform number format is invalid.",
         fix_hint="Verify 35-character alphanumeric KSeF reference structure: 10-digit NIP + 8-digit date + 6-char hex + 6-char hex + 2-char check digits.",
     ),
+    "DHL-AWB-01": RuleSpec(
+        code="DHL-AWB-01",
+        standard="DHL Express",
+        severity="error",
+        summary="DHL Express tracking number validation error: 10-digit Air Waybill failed modulo-7 check digit calculation.",
+        fix_hint="Verify the 10-digit AWB tracking number; the final digit must equal (first 9 digits % 7).",
+    ),
+    "UPS-PRO-01": RuleSpec(
+        code="UPS-PRO-01",
+        standard="UPS SCS",
+        severity="error",
+        summary="UPS SCS freight invoice rejection: Progressive tracking PRO number format is invalid.",
+        fix_hint="Provide a valid 9 or 10-digit UPS Freight PRO number conforming to certified SCAC format.",
+    ),
+    "WMT-810-PO": RuleSpec(
+        code="WMT-810-PO",
+        standard="Walmart EDI",
+        severity="error",
+        summary="Walmart EDI 810 invoice rejection: Purchase order number length must be exactly 10 digits (BIG04).",
+        fix_hint="Pad or format the Walmart purchase order number to certified 10-digit numeric string.",
+    ),
+    "AMZ-PO-MISMATCH": RuleSpec(
+        code="AMZ-PO-MISMATCH",
+        standard="Amazon Vendor Central",
+        severity="error",
+        summary="Amazon Vendor Central rejection: Purchase order reference does not match open confirmed order in Vendor Central.",
+        fix_hint="Ensure purchase order number corresponds to an active confirmed Amazon purchase order.",
+    ),
 }
 
 
