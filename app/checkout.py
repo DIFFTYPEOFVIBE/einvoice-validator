@@ -16,8 +16,10 @@ STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 stripe.api_key = STRIPE_SECRET_KEY  # Server-side only; never expose to client
 
 TIER_CONFIG: dict[str, tuple[str, int]] = {
+    "emergency": (os.environ.get("STRIPE_PRICE_EMERGENCY", "price_emergency"), 120),
     "starter": (os.environ.get("STRIPE_PRICE_STARTER", "price_starter"), 120),
     "growth": (os.environ.get("STRIPE_PRICE_GROWTH", "price_growth"), 600),
+    "enterprise": (os.environ.get("STRIPE_PRICE_ENTERPRISE", "price_enterprise"), 3000),
 }
 
 ALLOWED_RETURN_ORIGINS = {
@@ -31,7 +33,7 @@ ALLOWED_RETURN_ORIGINS = {
 
 
 class CreateCheckoutRequest(BaseModel):
-    tier: Literal["starter", "growth"]
+    tier: Literal["starter", "growth", "emergency", "enterprise"]
     success_url: str = Field(..., min_length=8, max_length=512)
     cancel_url: str = Field(..., min_length=8, max_length=512)
     customer_email: EmailStr | None = None
@@ -41,7 +43,7 @@ class CreateCheckoutRequest(BaseModel):
 class CreateCheckoutResponse(BaseModel):
     session_id: str
     checkout_url: str
-    tier: Literal["starter", "growth"]
+    tier: Literal["starter", "growth", "emergency", "enterprise"]
     rpm_limit: int
 
 
@@ -103,8 +105,9 @@ async def create_checkout_session(
         sep = "&" if "?" in success_url else "?"
         success_url = f"{success_url}{sep}session_id={{CHECKOUT_SESSION_ID}}"
 
+    is_one_time = payload.tier == "emergency"
     params: dict = {
-        "mode": "subscription",
+        "mode": "payment" if is_one_time else "subscription",
         "line_items": [{"price": price_id, "quantity": 1}],
         "success_url": success_url,
         "cancel_url": cancel_url,
@@ -113,13 +116,14 @@ async def create_checkout_session(
             "tier": payload.tier,
             "rpm_limit": str(rpm_limit),
         },
-        "subscription_data": {
+    }
+    if not is_one_time:
+        params["subscription_data"] = {
             "metadata": {
                 "tier": payload.tier,
                 "rpm_limit": str(rpm_limit),
             }
-        },
-    }
+        }
     if payload.customer_email:
         params["customer_email"] = str(payload.customer_email)
 

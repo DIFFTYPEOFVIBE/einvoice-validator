@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pricing &amp; Plans — E-Invoice Validation &amp; Repair | InvoiceRepair</title>
+  <meta name="description" content="Simple pricing for EU &amp; global e-invoicing validation and in-memory auto-repair. Starter, Growth, Enterprise, and 24-Hour Emergency passes." />
+  <link rel="canonical" href="https://invoicerepair.com/pricing" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 1040px; margin: 0 auto; padding: 0 1.25rem 4rem; color: #111827; line-height: 1.55; background: #fff; }
+    a { color: #2563eb; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .site-header { display: flex; align-items: center; justify-content: space-between; padding: 1.25rem 0; border-bottom: 1px solid #e5e7eb; margin-bottom: 1.5rem; }
+    .site-brand { font-size: 1.25rem; font-weight: 700; color: #111827; }
+    .site-nav { display: flex; gap: 1.25rem; font-size: 0.9rem; align-items: center; }
+    .site-nav a { color: #4b5563; }
+    .site-nav a:hover { color: #111827; }
+    .site-nav .btn-claim { background: #111827; color: #fff; padding: 0.35rem 0.8rem; border-radius: 6px; font-weight: 600; }
+    .breadcrumbs { font-size: 0.85rem; color: #6b7280; margin-bottom: 1.5rem; }
+    .hero { text-align: center; margin: 2rem 0 2.5rem; }
+    .hero h1 { font-size: 2.25rem; font-weight: 800; color: #0f172a; margin-bottom: 0.75rem; letter-spacing: -0.025em; }
+    .hero p { font-size: 1.05rem; color: #475569; max-width: 720px; margin: 0 auto 1.5rem; }
+    .toggle-wrap { display: inline-flex; align-items: center; background: #f1f5f9; padding: 0.25rem; border-radius: 999px; margin-bottom: 2rem; font-size: 0.9rem; }
+    .toggle-btn { border: none; background: transparent; padding: 0.4rem 1.2rem; border-radius: 999px; cursor: pointer; font-weight: 600; color: #64748b; }
+    .toggle-btn.active { background: #fff; color: #0f172a; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+    .plans-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1.25rem; margin-bottom: 3rem; }
+    .plan-card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.5rem 1.25rem; background: #fff; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
+    .plan-card:hover { border-color: #2563eb; }
+    .plan-card.popular { border-color: #2563eb; border-width: 2px; }
+    .badge-pop { position: absolute; top: -12px; left: 50%; transform: translateX(-50%); background: #2563eb; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 0.15rem 0.65rem; border-radius: 999px; }
+    .plan-title { font-size: 1.1rem; font-weight: 700; color: #0f172a; margin-bottom: 0.4rem; }
+    .plan-desc { font-size: 0.82rem; color: #64748b; margin-bottom: 1rem; min-height: 38px; }
+    .plan-price { font-size: 2rem; font-weight: 800; color: #0f172a; margin-bottom: 1rem; }
+    .plan-price span { font-size: 0.88rem; font-weight: 500; color: #64748b; }
+    .plan-features { list-style: none; padding: 0; margin: 0 0 1.5rem; font-size: 0.85rem; color: #334155; }
+    .plan-features li { padding: 0.3rem 0; display: flex; align-items: flex-start; gap: 0.4rem; }
+    .plan-features li::before { content: "✓"; color: #16a34a; font-weight: 700; }
+    .btn-checkout { display: block; width: 100%; text-align: center; padding: 0.65rem 1rem; border-radius: 8px; font-weight: 600; font-size: 0.92rem; cursor: pointer; border: none; background: #0f172a; color: #fff; }
+    .btn-checkout:hover { background: #1e293b; text-decoration: none; }
+    .btn-checkout.outline { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
+    .btn-checkout.outline:hover { background: #f1f5f9; }
+    .site-footer { border-top: 1px solid #e5e7eb; margin-top: 3.5rem; padding-top: 1.5rem; font-size: 0.85rem; color: #6b7280; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <a href="/" class="site-brand">InvoiceRepair</a>
+    <nav class="site-nav">
+      <a href="/errors">Standards Directory</a>
+      <a href="/pricing" style="font-weight:600; color:#0f172a;">Pricing</a>
+      <a href="/docs" target="_blank">API Docs</a>
+      <a href="/v1/billing/claim" class="btn-claim">Claim Key</a>
+    </nav>
+  </header>
+
+  <nav aria-label="Breadcrumb" class="breadcrumbs">
+    <a href="/">Home</a> / <span>Pricing &amp; Plans</span>
+  </nav>
+
+  <section class="hero">
+    <h1>Developer &amp; Enterprise Pricing</h1>
+    <p>Pre-flight validate and auto-repair electronic invoice XML across EN 16931, Peppol BIS 3.0, XRechnung, Factur-X, and KSeF entirely in memory.</p>
+    <div class="toggle-wrap">
+      <button class="toggle-btn active" id="btn-monthly" type="button" onclick="setCycle('monthly')">Monthly Billing</button>
+      <button class="toggle-btn" id="btn-annual" type="button" onclick="setCycle('annual')">Annual (Save 20%)</button>
+    </div>
+  </section>
+</body>
+</html>
+
+  <section class="plans-grid">
+    <!-- Emergency Pass -->
+    <div class="plan-card">
+      <div>
+        <div class="plan-title">24-Hour Emergency Pass</div>
+        <div class="plan-desc">For urgent month-end filings or clearinghouse deadlines.</div>
+        <div class="plan-price">$29 <span>one-time</span></div>
+        <ul class="plan-features">
+          <li>500 auto-repaired invoices</li>
+          <li>120 requests/minute</li>
+          <li>24 hours full API access</li>
+          <li>No recurring subscription</li>
+          <li>Instant key generation</li>
+        </ul>
+      </div>
+      <button class="btn-checkout outline" type="button" onclick="checkout('emergency')">Buy 24h Pass ($29)</button>
+    </div>
+
+    <!-- Starter Plan -->
+    <div class="plan-card">
+      <div>
+        <div class="plan-title">Starter Pre-Flight</div>
+        <div class="plan-desc">For growing developers and accounting integrations.</div>
+        <div class="plan-price" id="price-starter">$49 <span>/ month</span></div>
+        <ul class="plan-features">
+          <li>2,500 validations / month</li>
+          <li>120 requests/minute</li>
+          <li>Deterministic auto-repair</li>
+          <li>All 311 national &amp; EDI standards</li>
+          <li>Volatile in-memory zero retention</li>
+        </ul>
+      </div>
+      <button class="btn-checkout" type="button" onclick="checkout('starter')">Subscribe Starter</button>
+    </div>
+
+    <!-- Growth Plan -->
+    <div class="plan-card popular">
+      <div class="badge-pop">Most Popular</div>
+      <div>
+        <div class="plan-title">Growth Automated</div>
+        <div class="plan-desc">For high-volume billing pipelines and ERP systems.</div>
+        <div class="plan-price" id="price-growth">$199 <span>/ month</span></div>
+        <ul class="plan-features">
+          <li>25,000 validations / month</li>
+          <li>600 requests/minute</li>
+          <li>Full UBL &amp; CII auto-repair</li>
+          <li>Priority webhook idempotency</li>
+          <li>Dedicated email &amp; Slack support</li>
+        </ul>
+      </div>
+      <button class="btn-checkout" style="background:#2563eb;" type="button" onclick="checkout('growth')">Start Growth Plan</button>
+    </div>
+
+    <!-- Enterprise Plan -->
+    <div class="plan-card">
+      <div>
+        <div class="plan-title">Enterprise Clearing</div>
+        <div class="plan-desc">For large platforms, EDI brokers, and high-concurrency SaaS.</div>
+        <div class="plan-price" id="price-enterprise">$499 <span>/ month</span></div>
+        <ul class="plan-features">
+          <li>250,000 validations / month</li>
+          <li>3,000 requests/minute</li>
+          <li>Custom Schematron rule authoring</li>
+          <li>Multi-key team keyring management</li>
+          <li>99.95% uptime SLA</li>
+        </ul>
+      </div>
+      <button class="btn-checkout outline" type="button" onclick="checkout('enterprise')">Deploy Enterprise</button>
+    </div>
+  </section>
+
+  <!-- Feature Matrix & Security -->
+  <section style="margin-top: 3.5rem; padding: 2rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px;">
+    <h2 style="margin-top:0; font-size:1.35rem; color:#0f172a;">Enterprise Security &amp; Zero-Retention Guarantees</h2>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:1.5rem; margin-top:1.25rem;">
+      <div>
+        <strong>Volatile In-Memory Processing</strong>
+        <p class="muted" style="margin:0.25rem 0 0;">Invoices are parsed and auto-repaired strictly in volatile memory. No XML payloads or supplier PII are ever written to disk or database logs.</p>
+      </div>
+      <div>
+        <strong>AST XXE Defense-in-Depth</strong>
+        <p class="muted" style="margin:0.25rem 0 0;">Guarded against XML External Entity expansion, DTD loading, and SSRF attacks with hard AST guards rejecting all unapproved entities.</p>
+      </div>
+      <div>
+        <strong>HMAC-SHA256 Pepper Rotation</strong>
+        <p class="muted" style="margin:0.25rem 0 0;">Zero-downtime keyring rotation with active and legacy pepper grace windows to protect API keys against leakage.</p>
+      </div>
+    </div>
+  </section>
+  <footer class="site-footer">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem;">
+      <span>&copy; InvoiceRepair — High-Performance E-Invoice Validation &amp; Remediation.</span>
+      <div>
+        <a href="/errors">Standards</a> &middot;
+        <a href="/pricing">Pricing</a> &middot;
+        <a href="/sitemap.xml">Sitemap</a> &middot;
+        <a href="/docs">API Docs</a> &middot;
+        <a href="https://invoicerepair.com">Home</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    let cycle = 'monthly';
+
+    function setCycle(c) {
+      cycle = c;
+      document.getElementById('btn-monthly').classList.toggle('active', c === 'monthly');
+      document.getElementById('btn-annual').classList.toggle('active', c === 'annual');
+
+      if (c === 'annual') {
+        document.getElementById('price-starter').innerHTML = '$470 <span>/ year ($39/mo)</span>';
+        document.getElementById('price-growth').innerHTML = '$1,890 <span>/ year ($157/mo)</span>';
+        document.getElementById('price-enterprise').innerHTML = '$4,790 <span>/ year ($399/mo)</span>';
+      } else {
+        document.getElementById('price-starter').innerHTML = '$49 <span>/ month</span>';
+        document.getElementById('price-growth').innerHTML = '$199 <span>/ month</span>';
+        document.getElementById('price-enterprise').innerHTML = '$499 <span>/ month</span>';
+      }
+    }
+
+    async function checkout(tier) {
+      const email = prompt("Enter your billing email address for your API key:", "");
+      if (!email || !email.includes("@")) {
+        if (email !== null) alert("Please enter a valid email address.");
+        return;
+      }
+
+      try {
+        const res = await fetch("/v1/billing/checkout-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            tier: tier,
+            customer_email: email,
+            success_url: "https://invoicerepair.com/v1/billing/claim?session_id={CHECKOUT_SESSION_ID}",
+            cancel_url: "https://invoicerepair.com/pricing"
+          })
+        });
+
+        const data = await res.json();
+        if (data.checkout_url) {
+          window.location.href = data.checkout_url;
+        } else {
+          alert("Checkout initialization failed. Please contact support.");
+        }
+      } catch (err) {
+        alert("Network error starting checkout: " + err.message);
+      }
+    }
+  </script>
+</body>
+</html>
+

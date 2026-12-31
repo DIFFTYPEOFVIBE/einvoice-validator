@@ -439,6 +439,18 @@ def standard_errors_hub(request: Request, standard_slug: str):
 
 
 
+@app.get("/pricing", response_class=HTMLResponse, tags=["Billing"])
+def pricing_page(request: Request) -> HTMLResponse:
+    """Renders the subscription pricing and emergency pass comparison page."""
+    return templates.TemplateResponse(
+        request=request,
+        name="pricing.html",
+        context={
+            "site_url": SITE_URL,
+        },
+    )
+
+
 @app.get("/robots.txt", response_class=PlainTextResponse, tags=["SEO"])
 def robots_txt() -> PlainTextResponse:
     base_url = SITE_URL.rstrip("/")
