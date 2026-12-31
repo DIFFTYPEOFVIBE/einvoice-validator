@@ -12,10 +12,10 @@ from app.db import get_related_pseo_pages
 def test_get_related_pseo_pages_fallback():
     """Verify fallback returns sibling rules excluding the current code."""
     related = get_related_pseo_pages("en16931", "BR-01", limit=4)
-    assert len(related) > 0
+    assert len(related) == 4
     codes = [r["code"] for r in related]
     assert "BR-01" not in codes
-    assert "BR-CO-15" in codes or "PEPPOL-EN16931-R003" in codes
+    assert any(c.startswith("BR-") for c in codes)
     for r in related:
         assert "url_path" in r
         assert "summary" in r
@@ -101,3 +101,28 @@ def test_hub_pages_render_structured_data_and_standards_section():
     assert '<section class="standards">' in html_std
     assert "EN 16931" in html_std
     assert 'href="/errors"' in html_std
+
+
+def test_flagship_deepened_rules_render_correctly():
+    """Verify newly added flagship rules for EN16931, Peppol, and XRechnung render correctly."""
+    client = TestClient(main_mod.app)
+
+    # 1. EN 16931 BR-05 (InvoiceTypeCode)
+    res_br05 = client.get("/errors/en16931/br-05-fix")
+    assert res_br05.status_code == 200
+    assert "BR-05" in res_br05.text
+    assert "InvoiceTypeCode" in res_br05.text
+    assert "380" in res_br05.text
+
+    # 2. Peppol BIS 3.0 R006 (EndpointID)
+    res_r006 = client.get("/errors/peppol-bis-3/peppol-en16931-r006-fix")
+    assert res_r006.status_code == 200
+    assert "PEPPOL-EN16931-R006" in res_r006.text
+    assert "EndpointID" in res_r006.text
+
+    # 3. XRechnung BR-DE-12 (Seller contact email)
+    res_de12 = client.get("/errors/xrechnung/br-de-12-fix")
+    assert res_de12.status_code == 200
+    assert "BR-DE-12" in res_de12.text
+    assert "ElectronicMail" in res_de12.text
+
